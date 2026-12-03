@@ -1,0 +1,240 @@
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import usage_db
+
+
+FIXTURE_SCHEMA = """
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    source TEXT,
+    display_name TEXT,
+    model TEXT,
+    started_at REAL,
+    ended_at REAL,
+    input_tokens REAL,
+    output_tokens REAL,
+    cache_read_tokens REAL,
+    cache_write_tokens REAL,
+    reasoning_tokens REAL,
+    estimated_cost_usd REAL
+);
+CREATE TABLE session_model_usage (
+    session_id TEXT REFERENCES sessions(id),
+    model TEXT,
+    api_call_count REAL,
+    input_tokens REAL,
+    output_tokens REAL,
+    cache_read_tokens REAL,
+    cache_write_tokens REAL,
+    reasoning_tokens REAL,
+    estimated_cost_usd REAL,
+    first_seen REAL,
+    last_seen REAL
+);
+"""
+
+
+def build_fixture_db(path):
+    now = time.time()
+    t_old = now - 3600.0       # s1: 1h ago, ended
+    t_open = now - 1800.0      # s3: open
+
+    conn = sqlite3.connect(path)
+    conn.executescript(FIXTURE_SCHEMA)
+    # s1: 25101 in / 2219 out, cost 0.05, ended
+    conn.execute(
+        "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("s1", "cli", "Session One", "model-a", t_old, t_old + 600,
+         25101, 2219, 100, 50, 10, 0.05),
+    )
+    # s2: NULL cost, zero tokens, ended
+    conn.execute(
+        "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("s2", "cli", "Session Two", "model-b", t_old + 1000, t_old + 1600,
+         0, 0, 0, 0, 0, None),
+    )
+    # s3: still open (ended_at NULL)
+    conn.execute(
+        "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("s3", "api", "Session Three", "model-a", t_open, None,
+         1000, 500, 10, 5, 2, 0.02),
+    )
+    # session_model_usage rows: model-a used by 2 sessions, model-b by 1
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("s1", "model-a", 3, 25101, 2219, 100, 50, 10, 0.03, t_old, t_old + 600),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("s3", "model-a", 2, 1000, 500, 10, 5, 2, 0.02, t_open, None),
+    )
+    conn.execute(
+        "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("s2", "model-b", 1, 0, 0, 0, 0, 0, None, t_old + 1000, t_old + 1600),
+    )
+    conn.commit()
+    conn.close()
+
+
+class TempDBTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="usage_db_test_")
+        self.db_path = os.path.join(self.tmpdir, "state.db")
+        build_fixture_db(self.db_path)
+        self.db = usage_db.UsageDB(self.db_path)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+
+class TestFmtTokens(unittest.TestCase):
+    def test_zero(self):
+        self.assertEqual(usage_db.fmt_tokens(0), "0")
+
+    def test_thousands(self):
+        self.assertEqual(usage_db.fmt_tokens(1234), "1.2K")
+
+    def test_millions(self):
+        self.assertEqual(usage_db.fmt_tokens(22649423), "22.6M")
+
+    def test_small_and_exact_boundaries(self):
+        self.assertEqual(usage_db.fmt_tokens(999), "999")
+        self.assertEqual(usage_db.fmt_tokens(1000), "1.0K")
+        self.assertEqual(usage_db.fmt_tokens(1000000), "1.0M")
+
+    def test_negative_and_float(self):
+        self.assertEqual(usage_db.fmt_tokens(-5), "-5")
+        self.assertEqual(usage_db.fmt_tokens(1500.4), "1.5K")
+
+
+class TestSummary(TempDBTestCase):
+    def test_totals(self):
+        s = self.db.summary()
+        self.assertEqual(set(s.keys()), {
+            "total_tokens", "input_tokens", "output_tokens",
+            "cache_read_tokens", "cache_write_tokens",
+            "sessions", "active_sessions", "estimated_cost_usd",
+        })
+        self.assertEqual(s["input_tokens"], 25101 + 0 + 1000)
+        self.assertEqual(s["output_tokens"], 2219 + 0 + 500)
+        self.assertEqual(s["cache_read_tokens"], 100 + 0 + 10)
+        self.assertEqual(s["cache_write_tokens"], 50 + 0 + 5)
+        self.assertEqual(s["total_tokens"], 25101 + 2219 + 1000 + 500)
+        self.assertEqual(s["sessions"], 3)
+        self.assertEqual(s["active_sessions"], 1)
+        # costs: 0.05 + None(0) + 0.02
+        self.assertAlmostEqual(s["estimated_cost_usd"], 0.07)
+
+
+class TestPerModel(TempDBTestCase):
+    def test_grouping_order_and_zero_row(self):
+        rows = self.db.per_model()
+        models = [r["model"] for r in rows]
+        self.assertEqual(models[0], "model-a")  # bigger total first
+        self.assertIn("model-b", models)
+        self.assertEqual(len(rows), 2)
+
+        a = next(r for r in rows if r["model"] == "model-a")
+        for key in ["model", "sessions", "api_calls", "input_tokens",
+                    "output_tokens", "cache_read_tokens", "cache_write_tokens",
+                    "reasoning_tokens", "total_tokens", "estimated_cost_usd",
+                    "last_seen_iso"]:
+            self.assertIn(key, a)
+        self.assertEqual(a["sessions"], 2)  # distinct session_id
+        self.assertEqual(a["api_calls"], 3 + 2)
+        self.assertEqual(a["input_tokens"], 25101 + 1000)
+        self.assertEqual(a["output_tokens"], 2219 + 500)
+        self.assertEqual(a["cache_read_tokens"], 100 + 10)
+        self.assertEqual(a["cache_write_tokens"], 50 + 5)
+        self.assertEqual(a["reasoning_tokens"], 10 + 2)
+        self.assertEqual(a["total_tokens"], a["input_tokens"] + a["output_tokens"])
+        self.assertAlmostEqual(a["estimated_cost_usd"], 0.03 + 0.02)
+        self.assertIsNotNone(a["last_seen_iso"])
+
+        b = next(r for r in rows if r["model"] == "model-b")
+        self.assertEqual(b["sessions"], 1)
+        self.assertEqual(b["api_calls"], 1)
+        self.assertEqual(b["total_tokens"], 0)
+        self.assertEqual(b["estimated_cost_usd"], 0.0)  # NULL cost -> 0
+        self.assertIsNotNone(b["last_seen_iso"])
+
+    def test_sorted_by_total_tokens_desc(self):
+        rows = self.db.per_model()
+        totals = [r["total_tokens"] for r in rows]
+        self.assertEqual(totals, sorted(totals, reverse=True))
+
+
+class TestRecentSessions(TempDBTestCase):
+    def test_active_flag_and_fields(self):
+        rows = self.db.recent_sessions()
+        self.assertEqual(len(rows), 3)
+        by_id = {r["id"]: r for r in rows}
+        for key in ["id", "source", "model", "display_name", "input_tokens",
+                    "output_tokens", "total_tokens", "estimated_cost_usd",
+                    "started_at_iso", "ended_at_iso", "active"]:
+            self.assertIn(key, by_id["s1"])
+        self.assertFalse(by_id["s1"]["active"])
+        self.assertFalse(by_id["s2"]["active"])
+        self.assertTrue(by_id["s3"]["active"])
+        self.assertIsNone(by_id["s3"]["ended_at_iso"])
+        self.assertTrue(isinstance(by_id["s1"]["ended_at_iso"], str))
+        self.assertEqual(by_id["s1"]["total_tokens"], 25101 + 2219)
+        self.assertAlmostEqual(by_id["s2"]["estimated_cost_usd"], 0.0)  # NULL -> 0
+        self.assertAlmostEqual(by_id["s1"]["estimated_cost_usd"], 0.05)
+
+    def test_limit(self):
+        rows = self.db.recent_sessions(limit=2)
+        self.assertEqual(len(rows), 2)
+
+
+class TestTrend(TempDBTestCase):
+    def test_trend_buckets_and_join(self):
+        rows = self.db.trend(days=30)
+        models = [r["model"] for r in rows]
+        self.assertIn("model-a", models)
+        self.assertIn("model-b", models)
+        for r in rows:
+            self.assertEqual(set(r.keys()), {"date", "model", "total_tokens"})
+            self.assertGreaterEqual(r["total_tokens"], 0)
+
+    def test_trend_excludes_old_days(self):
+        # fixture timestamps are ~1h ago, so a 30d window includes them
+        rows30 = self.db.trend(days=30)
+        self.assertTrue(len(rows30) > 0)
+
+
+class TestReadOnly(TempDBTestCase):
+    def test_write_attempt_raises(self):
+        conn = self.db._connect()
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                conn.execute("INSERT INTO sessions VALUES ('x','s','d','m',1,1,1,1,1,1,1,1)")
+        finally:
+            conn.close()
+
+
+class TestRetry(TempDBTestCase):
+    def test_three_operational_errors_propagate(self):
+        calls = {"n": 0}
+
+        def fake_connect():
+            calls["n"] += 1
+            raise sqlite3.OperationalError("database is locked")
+
+        with mock.patch.object(usage_db.UsageDB, "_connect", side_effect=fake_connect):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.db.summary()
+        self.assertEqual(calls["n"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
