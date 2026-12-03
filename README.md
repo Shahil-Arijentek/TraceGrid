@@ -11,8 +11,10 @@ library. No npm, no CDN, no external services.
 
 - **Summary cards** — total tokens, input/output split, cache read/write,
   session count, active sessions, estimated cost.
-- **Per-model table** — sessions, API calls, input/output/cache/reasoning
-  tokens, total tokens, estimated cost, last-seen timestamp.
+- **Per-model table** — sessions, API calls, input/output tokens, total
+  tokens, estimated cost, last-seen timestamp. Cache read/write and
+  reasoning tokens are included in the JSON API response but are not
+  rendered as table columns.
 - **14-day trend** — stacked daily token bars per model (local-time days).
 - **Recent sessions** — last 50 sessions with tokens, cost, start/end, and a
   live "● live" marker for sessions that are still open.
@@ -55,8 +57,10 @@ default), specifically two tables:
   session count/active sessions, and the recent-sessions table are sourced
   from here.
 - **`session_model_usage`** — one row per (session, model) pair. The
-  per-model table (tokens, API calls, cost, last seen) and the trend
-  buckets are sourced from here.
+  per-model table (tokens, API calls, cost, last seen) is sourced from
+  here. The trend buckets are also sourced from here (token sums joined
+  with **`sessions`** via `session_id` to get `started_at` for the date
+  bucket).
 
 > **Why summary totals differ from the per-model table:** the two tables
 > were deliberately kept separate. `summary()` sums the session-level
@@ -82,7 +86,7 @@ PUT, DELETE, …) returns 404/405; the dashboard is GET-only.
 ## Refresh behavior
 
 The page auto-refreshes every 5 seconds: it re-fetches `/api/stats` and
-re-renders. The footer shows the last-updated timestamp. If a subsequent
+re-renders. The header shows the last-updated timestamp (`Updated <generated_at>`). If a subsequent
 fetch fails, the error banner is shown; if the server returns a degraded
 payload (stale data with `degraded: true`), a warning banner is shown and
 the last good numbers remain visible.
@@ -104,8 +108,8 @@ the last good numbers remain visible.
 
 ### Timestamps and timezones
 
-All timestamps in the DB are unixepoch REAL (seconds since epoch, UTC
-reckoned by the agent). They are rendered in the server's local timezone.
+All timestamps in the DB are unixepoch REAL (seconds since epoch). They
+are rendered in the server's local timezone.
 
 ### Trend bucketing
 
@@ -152,6 +156,10 @@ Never a crash.
 
 Any other SQL/OS error that survives retries behaves like the locked-DB
 path: degraded 200 if a last-good payload exists, otherwise 503.
+
+Note: a `FileNotFoundError` from the read path (e.g. the database file is
+deleted between the `isfile` pre-check and the actual query) still
+returns **503** even if a last-good payload exists — it is never degraded.
 
 ## Tests
 
