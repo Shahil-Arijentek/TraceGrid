@@ -95,6 +95,8 @@ def make_server(db_path, host="127.0.0.1", port=DEFAULT_PORT):
                     if state.last_good is not None:
                         degraded = dict(state.last_good)
                         degraded["degraded"] = True
+                        degraded["generated_at"] = datetime.now().isoformat(
+                            sep=" ", timespec="seconds")
                         self._json(200, degraded)
                     else:
                         self._json(503, {"error": str(e)})
