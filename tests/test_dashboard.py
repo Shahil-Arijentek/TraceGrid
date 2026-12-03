@@ -160,5 +160,56 @@ class TestDashboardAPI(ServerHarness):
         self.assertEqual(ctx.exception.code, 405)
 
 
+class TestMissingDbRealPath(unittest.TestCase):
+    def _serve(self, db_path):
+        server = dashboard.make_server(db_path, "127.0.0.1", 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread, f"http://127.0.0.1:{server.server_address[1]}"
+
+    def _teardown(self, server, thread):
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+    def test_missing_db_503_from_start(self):
+        tmpdir = tempfile.mkdtemp(prefix="dashboard_missing_test_")
+        try:
+            db_path = os.path.join(tmpdir, "does-not-exist.db")
+            server, thread, base = self._serve(db_path)
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(base + "/api/stats", timeout=10)
+                self.assertEqual(ctx.exception.code, 503)
+                data = json.loads(ctx.exception.read())
+                self.assertIn("error", data)
+                self.assertTrue(data["error"])
+            finally:
+                self._teardown(server, thread)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_missing_db_503_even_after_good_payload(self):
+        tmpdir = tempfile.mkdtemp(prefix="dashboard_missing_test_")
+        try:
+            db_path = os.path.join(tmpdir, "state.db")
+            test_usage_db.build_fixture_db(db_path)
+            server, thread, base = self._serve(db_path)
+            try:
+                with urllib.request.urlopen(base + "/api/stats", timeout=10) as resp:
+                    good = json.loads(resp.read())
+                self.assertFalse(good["degraded"])
+                os.remove(db_path)
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(base + "/api/stats", timeout=10)
+                self.assertEqual(ctx.exception.code, 503)
+                data = json.loads(ctx.exception.read())
+                self.assertIn("error", data)
+            finally:
+                self._teardown(server, thread)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,10 @@ def make_server(db_path, host="127.0.0.1", port=DEFAULT_PORT):
                 self._html()
                 return
             if path == "/api/stats":
+                db_expanded = os.path.expanduser(state.db_path)
+                if not os.path.isfile(db_expanded):
+                    self._json(503, {"error": "database file not found: " + db_expanded})
+                    return
                 try:
                     db = UsageDB(state.db_path)
                     payload = build_payload(db)
