@@ -223,3 +223,54 @@ class TestMissingDbRealPath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCalendarEndpoint(ServerHarness):
+    def test_calendar_returns_200_with_key(self):
+        status, data, ctype = self.get_json("/api/calendar")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", ctype)
+        self.assertIn("calendar", data)
+        self.assertIsInstance(data["calendar"], list)
+        for row in data["calendar"]:
+            self.assertEqual(set(row.keys()), {"date", "model", "total_tokens"})
+
+    def test_calendar_calendar_contains_today(self):
+        _, data, _ = self.get_json("/api/calendar")
+        dates = {r["date"] for r in data["calendar"]}
+        from datetime import datetime
+        self.assertIn(datetime.now().date().isoformat(), dates)
+
+
+class TestDayEndpoint(ServerHarness):
+    def test_day_valid_returns_200_with_models_and_sessions(self):
+        from datetime import datetime
+        today = datetime.now().date().isoformat()
+        status, data, ctype = self.get_json(f"/api/day/{today}")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", ctype)
+        self.assertIn("models", data)
+        self.assertIn("sessions", data)
+        self.assertGreater(len(data["models"]), 0)
+        self.assertGreater(len(data["sessions"]), 0)
+
+    def test_day_malformed_date_404(self):
+        status, data, ctype = self.get_json("/api/day/not-a-date")
+        self.assertEqual(status, 404)
+        self.assertIn("error", data)
+
+    def test_day_out_of_range_date_404(self):
+        status, data, _ = self.get_json("/api/day/2026-13-99")
+        self.assertEqual(status, 404)
+
+
+class TestDashboardIndexNewScaffolds(ServerHarness):
+    def test_index_contains_live_monitor_scaffolding(self):
+        _, body, _ = self.get_raw("/")
+        html = body.decode("utf-8")
+        self.assertIn('id="livemonitor"', html)
+
+    def test_index_contains_calendar_scaffolding(self):
+        _, body, _ = self.get_raw("/")
+        html = body.decode("utf-8")
+        self.assertIn('id="calendar"', html)

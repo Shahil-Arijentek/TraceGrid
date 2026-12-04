@@ -40,6 +40,8 @@ class _State:
     def __init__(self, db_path):
         self.db_path = db_path
         self.last_good: Optional[dict] = None
+        self.last_good_calendar: Optional[dict] = None
+        self.last_good_day: Optional[dict] = None  # {"date": str, "payload": dict}
 
 
 def make_server(db_path, host="127.0.0.1", port=DEFAULT_PORT):
@@ -98,6 +100,55 @@ def make_server(db_path, host="127.0.0.1", port=DEFAULT_PORT):
                         degraded["generated_at"] = datetime.now().isoformat(
                             sep=" ", timespec="seconds")
                         self._json(200, degraded)
+                    else:
+                        self._json(503, {"error": str(e)})
+                return
+            if path == "/api/calendar":
+                db_expanded = os.path.expanduser(state.db_path)
+                if not os.path.isfile(db_expanded):
+                    self._json(503, {"error": "database file not found: " + db_expanded})
+                    return
+                try:
+                    db = UsageDB(state.db_path)
+                    calendar = db.calendar(months=6)
+                    payload = {"calendar": calendar}
+                    state.last_good_calendar = payload
+                    self._json(200, payload)
+                except FileNotFoundError as e:
+                    self._json(503, {"error": str(e)})
+                except (sqlite3.Error, OSError) as e:
+                    if state.last_good_calendar is not None:
+                        self._json(200, state.last_good_calendar)
+                    else:
+                        self._json(503, {"error": str(e)})
+                return
+            if path.startswith("/api/day/"):
+                date_iso = path[len("/api/day/"):]
+                try:
+                    parsed = datetime.strptime(date_iso, "%Y-%m-%d")
+                except ValueError:
+                    self._json(404, {"error": "invalid date: " + date_iso})
+                    return
+                if parsed.date().isoformat() != date_iso:
+                    self._json(404, {"error": "invalid date: " + date_iso})
+                    return
+                db_expanded = os.path.expanduser(state.db_path)
+                if not os.path.isfile(db_expanded):
+                    self._json(503, {"error": "database file not found: " + db_expanded})
+                    return
+                try:
+                    db = UsageDB(state.db_path)
+                    day = db.day(date_iso)
+                    state.last_good_day = {"date": date_iso, "payload": day}
+                    self._json(200, day)
+                except FileNotFoundError as e:
+                    self._json(503, {"error": str(e)})
+                except ValueError as e:
+                    self._json(404, {"error": str(e)})
+                except (sqlite3.Error, OSError) as e:
+                    prev = state.last_good_day
+                    if prev is not None and prev.get("date") == date_iso:
+                        self._json(200, prev["payload"])
                     else:
                         self._json(503, {"error": str(e)})
                 return
@@ -181,6 +232,7 @@ HTML_PAGE = """<!DOCTYPE html>
   .active-mark { color: #4ade80; font-weight: 700; white-space: nowrap; }
   .chart-card { background: #171e2e; border: 1px solid #232b3d; border-radius: 12px; padding: 16px 16px 10px; }
   svg#trendSvg { width: 100%; height: auto; display: block; }
+  svg#livemonitorSvg { width: 100%; height: auto; display: block; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 6px; padding: 0 4px; font-size: 0.78rem; }
   .legend .item { display: flex; align-items: center; gap: 6px; color: #c8cfdd; }
   .legend .dot { width: 11px; height: 3px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }
@@ -190,6 +242,31 @@ HTML_PAGE = """<!DOCTYPE html>
   .share-bar { flex: 1 1 auto; height: 6px; background: #10151f; border-radius: 4px; overflow: hidden; }
   .share-fill { height: 100%; border-radius: 4px; transition: width .4s ease; }
   .share-pct { font-size: 0.72rem; color: #8b93a7; font-variant-numeric: tabular-nums; min-width: 42px; text-align: right; }
+  .live-monitor-note { font-weight: 400; letter-spacing: 0.02em; text-transform: none; font-size: 0.72rem; color: #8b93a7; }
+  .live-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0 2px; padding: 0 4px; font-size: 0.78rem; }
+  .live-legend .item { display: flex; align-items: center; gap: 7px; color: #c8cfdd; }
+  .live-legend .dot { width: 11px; height: 3px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }
+  .live-legend .rate { color: #8b93a7; font-variant-numeric: tabular-nums; }
+  .cal-months { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; }
+  .cal-month { background: #10151f; border: 1px solid #232b3d; border-radius: 10px; padding: 10px 12px 8px; }
+  .cal-month-title { font-size: 0.74rem; color: #aeb6c6; margin-bottom: 8px; font-weight: 600; }
+  .cal-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 11px); gap: 3px; }
+  .cal-cell { width: 11px; height: 11px; border-radius: 2.5px; border: none; padding: 0; cursor: pointer; transition: transform .1s ease; background: #1c2333; }
+  .cal-cell:hover:not(:disabled) { transform: scale(1.4); }
+  .cal-cell.selected { outline: 2px solid #5b9bf5; outline-offset: 1px; }
+  .cal-cell.spacer { visibility: hidden; pointer-events: none; }
+  .cal-cell:disabled { cursor: default; opacity: 0.35; }
+  .cal-legend { display: flex; align-items: center; gap: 5px; margin-top: 12px; font-size: 0.72rem; color: #8b93a7; justify-content: flex-end; }
+  .cal-legend .swatch { width: 11px; height: 11px; border-radius: 2.5px; }
+  .day-detail { margin-top: 12px; background: #10151f; border: 1px solid #232b3d; border-radius: 10px; padding: 12px 14px; }
+  .day-detail h3 { margin: 0 0 8px; font-size: 0.8rem; color: #aeb6c6; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+  .day-detail .detail-section-title { font-size: 0.7rem; color: #8b93a7; text-transform: uppercase; letter-spacing: 0.07em; margin: 12px 0 6px; }
+  .day-detail table { font-size: 0.8rem; white-space: nowrap; }
+  .day-detail th { color: #8b93a7; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; padding: 6px 10px; text-align: left; border-bottom: 1px solid #232b3d; }
+  .day-detail td { padding: 6px 10px; border-bottom: 1px solid #1c2333; vertical-align: middle; }
+  .day-detail tr:last-child td { border-bottom: none; }
+  .day-detail .muted { color: #8b93a7; font-size: 0.8rem; }
+  .footer-note { margin-top: 10px; font-size: 0.72rem; color: #5c6478; }
   footer { color: #5c6478; font-size: 0.75rem; padding: 20px 24px 34px; text-align: center; }
   @media (max-width: 700px) {
     .name { max-width: 130px; }
@@ -217,10 +294,21 @@ HTML_PAGE = """<!DOCTYPE html>
     <tbody id="modelsBody"></tbody>
   </table>
   </div>
+  <h2>Live monitor <span class="live-monitor-note">· tokens since page load · sliding 15-minute window</span></h2>
+  <div id="livemonitor" class="chart-card">
+    <svg id="livemonitorSvg" viewBox="0 0 760 260" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live token usage, one line per top model"></svg>
+    <div id="livemonitorLegend" class="live-legend"></div>
+  </div>
   <h2>14-day token trend</h2>
   <div id="linechart" class="chart-card">
     <svg id="trendSvg" viewBox="0 0 760 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Daily token usage line chart"></svg>
     <div class="legend" id="trendLegend"></div>
+  </div>
+  <h2>Usage calendar <span class="live-monitor-note">· last 6 months · click a date for details</span></h2>
+  <div id="calendar" class="chart-card">
+    <div id="calendarMonths" class="cal-months"></div>
+    <div class="cal-legend" id="calLegend"></div>
+    <div id="dayDetail" class="day-detail" style="display:none"></div>
   </div>
   <h2>Recent sessions</h2>
   <div class="table-wrap">
@@ -655,6 +743,324 @@ HTML_PAGE = """<!DOCTYPE html>
     badge.classList.toggle('stale', !fresh);
   }
 
+  // ---- live monitor (client-side sampler, 15-minute sliding window) ----
+  const LIVE_WINDOW_MS = 15 * 60 * 1000;
+  let liveSamples = [];        // [{ t, values: { model: total } }]
+  let liveInitial = null;      // { model: total } at first sample after page load
+
+  function recordLiveSample(models) {
+    const now = Date.now();
+    const values = {};
+    for (const m of models || []) {
+      if (!m || !m.model) continue;
+      values[m.model] = Number(m.total_tokens) || 0;
+    }
+    if (liveInitial === null) liveInitial = Object.assign({}, values);
+    for (const [model, v] of Object.entries(values)) {
+      if (liveInitial[model] === undefined) liveInitial[model] = v;
+    }
+    liveSamples.push({ t: now, values });
+    const cutoff = now - LIVE_WINDOW_MS;
+    liveSamples = liveSamples.filter((s) => s.t >= cutoff);
+    // keep only models that still appear in the window
+    const keep = new Set();
+    for (const s of liveSamples) for (const model of Object.keys(s.values)) keep.add(model);
+    for (const model of Object.keys(liveInitial)) {
+      if (!keep.has(model)) delete liveInitial[model];
+    }
+  }
+
+  function liveAccruedAt(model, sample, initial) {
+    const v = sample.values[model];
+    if (v === undefined) return null;
+    const base = initial[model] === undefined ? v : initial[model];
+    return Math.max(0, v - base);
+  }
+
+  function liveRate(model, samples, initial) {
+    const pts = samples.filter((s) => s.values[model] !== undefined);
+    if (pts.length < 2) return 0;
+    const spanMin = Math.max(0.001, (pts[pts.length - 1].t - pts[0].t) / 60000);
+    const first = liveAccruedAt(model, pts[0], initial);
+    const last = liveAccruedAt(model, pts[pts.length - 1], initial);
+    return Math.max(0, (last - first) / spanMin);
+  }
+
+  function renderLiveMonitor(models) {
+    const svg = $('livemonitorSvg');
+    const legend = $('livemonitorLegend');
+    svg.textContent = '';
+    legend.textContent = '';
+    const now = Date.now();
+    const windowStart = now - LIVE_WINDOW_MS;
+    const initial = liveInitial || {};
+
+    // token accrual since page load per model (latest sample)
+    const latest = liveSamples[liveSamples.length - 1];
+    const topModels = [];
+    if (latest) {
+      for (const [model, v] of Object.entries(latest.values)) {
+        const acc = Math.max(0, v - (initial[model] === undefined ? v : initial[model]));
+        if (acc > 0) topModels.push({ model, accrued: acc, color: null });
+      }
+      topModels.sort((a, b) => b.accrued - a.accrued);
+    }
+    topModels.sort((a, b) => b.accrued - a.accrued);
+    const top = topModels.slice(0, 5);
+
+    if (top.length === 0) {
+      svg.appendChild(svgEl('text', { x: 380, y: 130, 'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 14 }, 'Waiting for live data…'));
+      return;
+    }
+
+    // stable colors: index in the models list from the latest stats payload
+    const indexMap = modelIndexMap(models);
+    for (const m of top) m.color = colorFor(m.model, indexMap);
+
+    // per-series points within the window
+    const series = top.map((m) => {
+      const pts = [];
+      for (const s of liveSamples) {
+        const acc = liveAccruedAt(m.model, s, initial);
+        if (acc !== null) pts.push({ t: s.t, acc });
+      }
+      return { ...m, pts, rate: liveRate(m.model, liveSamples, initial) };
+    });
+
+    const W = 760, H = 260, padL = 54, padR = 18, padTop = 18, padBottom = 30;
+    const innerW = W - padL - padR;
+    const innerH = H - padTop - padBottom;
+    const t0 = windowStart, t1 = now;
+    const xAt = (t) => padL + innerW * (t - t0) / (t1 - t0);
+    const maxVal = Math.max(1, ...series.flatMap((s) => s.pts.map((p) => p.acc)));
+    const yAt = (v) => padTop + innerH * (1 - v / maxVal);
+
+    // legend (above chart): rate per line
+    for (const s of series) {
+      const item = el('span', 'item');
+      const dot = el('span', 'dot');
+      dot.style.backgroundColor = s.color;
+      item.appendChild(dot);
+      item.appendChild(el('span', null, s.model));
+      const rate = el('span', 'rate');
+      const acc = s.pts.length ? s.pts[s.pts.length - 1].acc : 0;
+      rate.textContent = Math.round(s.rate).toLocaleString() + ' tok/min · ' + fmtTokens(acc) + ' accrued';
+      item.appendChild(rate);
+      legend.appendChild(item);
+    }
+
+    // gridlines + y labels
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => maxVal * f);
+    for (const t of ticks) {
+      const y = yAt(t);
+      svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: '#232b3d', 'stroke-width': 1, opacity: t === 0 ? 0.9 : 0.5 }));
+      svg.appendChild(svgEl('text', { x: padL - 8, y: y + 3, 'text-anchor': 'end', fill: '#8b93a7', 'font-size': 10 }, fmtTokens(t)));
+    }
+
+    // x labels: 15min..now, every 3 min
+    for (let i = 0; i <= 5; i++) {
+      const t = t0 + (t1 - t0) * (i / 5);
+      const label = i === 5 ? 'now' : Math.round((t1 - t) / 60000) + 'm';
+      svg.appendChild(svgEl('text', { x: xAt(t), y: H - 8, 'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 9 }, label));
+    }
+
+    // lines
+    for (const s of series) {
+      if (s.pts.length < 2) continue;
+      const pts = s.pts.map((p) => [xAt(p.t), yAt(p.acc)]);
+      svg.appendChild(svgEl('polyline', {
+        points: pts.map((p) => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' '),
+        fill: 'none',
+        stroke: s.color,
+        'stroke-width': 2.2,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      }));
+      // faint dots at each sample
+      for (const p of pts) {
+        svg.appendChild(svgEl('circle', { cx: p[0].toFixed(2), cy: p[1].toFixed(2), r: 2.4, fill: s.color }));
+      }
+      // endpoint badge
+      const last = pts[pts.length - 1];
+      svg.appendChild(svgEl('circle', { cx: last[0].toFixed(2), cy: last[1].toFixed(2), r: 4, fill: s.color, stroke: '#171e2e', 'stroke-width': 1.4 }));
+    }
+  }
+
+  // ---- calendar ----
+  const CAL_MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const CAL_COLORS = ['#1f2c42', '#23405e', '#2a5074', '#316184', '#3b7492', '#47a0b8'];
+  let calRows = [];
+  let selectedDate = null;
+
+  function intensityColor(total, maxTotal) {
+    if (!total || total <= 0 || maxTotal <= 0) return '#1c2333';
+    const lvl = Math.max(1, Math.min(6, Math.ceil(6 * total / maxTotal)));
+    return CAL_COLORS[lvl - 1];
+  }
+
+  function loadCalendar() {
+    return fetch('/api/calendar')
+      .then((res) => res.json().catch(() => ({})).then((data) => {
+        if (!res.ok) throw new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+        return data;
+      }))
+      .then((data) => {
+        calRows = (data && data.calendar) || [];
+        renderCalendar();
+      })
+      .catch(() => { /* calendar stays on last data */ });
+  }
+
+  function renderCalendar() {
+    const box = $('calendarMonths');
+    const legend = $('calLegend');
+    box.textContent = '';
+    legend.textContent = '';
+
+    const dayTotals = new Map();
+    for (const r of calRows || []) {
+      if (!r || !r.date) continue;
+      dayTotals.set(r.date, (dayTotals.get(r.date) || 0) + (Number(r.total_tokens) || 0));
+    }
+    const maxTotal = Math.max(1, ...Array.from(dayTotals.values()));
+
+    const today = new Date();
+    const todayStr = fmtDateKey(today);
+    const firstMonth = new Date(today.getFullYear(), today.getMonth() - 5, 1);
+
+    for (let i = 0; i < 6; i++) {
+      const m = new Date(firstMonth.getFullYear(), firstMonth.getMonth() + i, 1);
+      const monthEl = el('div', 'cal-month');
+      monthEl.appendChild(el('div', 'cal-month-title', CAL_MONTH_NAMES[m.getMonth()] + ' ' + m.getFullYear()));
+
+      const grid = el('div', 'cal-grid');
+      const firstDow = new Date(m.getFullYear(), m.getMonth(), 1).getDay();
+      for (let i = 0; i < firstDow; i++) grid.appendChild(el('span', 'cal-cell spacer'));
+
+      const daysInMonth = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+      for (let d = 1; d <= daysInMonth; d++) {
+        const date = fmtDateKey(new Date(m.getFullYear(), m.getMonth(), d));
+        const total = dayTotals.get(date) || 0;
+        const future = date > todayStr;
+        const cell = el('button', 'cal-cell');
+        cell.type = 'button';
+        cell.title = date + (total ? ' · ' + fmtTokens(total) + ' tokens' : ' · no tokens');
+        if (future) {
+          cell.disabled = true;
+          cell.classList.add('muted');
+        } else {
+          cell.style.backgroundColor = intensityColor(total, maxTotal);
+          cell.addEventListener('click', () => {
+            selectedDate = date;
+            renderCalendar();
+            loadDay(date);
+          });
+        }
+        if (selectedDate && date === selectedDate) cell.classList.add('selected');
+        grid.appendChild(cell);
+      }
+      monthEl.appendChild(grid);
+      box.appendChild(monthEl);
+    }
+
+    legend.appendChild(el('span', null, 'Less'));
+    for (let i = 0; i < 6; i++) {
+      const sw = el('span', 'swatch');
+      sw.style.backgroundColor = CAL_COLORS[i];
+      legend.appendChild(sw);
+    }
+    legend.appendChild(el('span', null, 'More'));
+  }
+
+  function makeTable(headers, rows, numColsIdx) {
+    const table = el('table');
+    const thead = el('thead');
+    const hrow = el('tr');
+    for (const h of headers) hrow.appendChild(el('th', null, h));
+    thead.appendChild(hrow);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const row of rows) {
+      const tr = el('tr');
+      row.forEach((cell, idx) => {
+        const td = el('td', numColsIdx && numColsIdx.has(idx) ? 'num' : null, cell);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function loadDay(date) {
+    const panel = $('dayDetail');
+    panel.style.display = 'block';
+    panel.textContent = '';
+    panel.appendChild(el('h3', null, date));
+    const loading = el('div', 'muted', 'Loading…');
+    panel.appendChild(loading);
+    return fetch('/api/day/' + encodeURIComponent(date))
+      .then((res) => res.json().catch(() => ({})).then((data) => {
+        if (!res.ok) throw new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+        return data;
+      }))
+      .then((data) => renderDayDetail(data, date))
+      .catch((err) => {
+        panel.textContent = '';
+        panel.appendChild(el('h3', null, date));
+        panel.appendChild(el('div', 'muted', String(err && err.message ? err.message : err)));
+      });
+  }
+
+  function renderDayDetail(data, date) {
+    const panel = $('dayDetail');
+    panel.textContent = '';
+    panel.appendChild(el('h3', null, date + ' — detail'));
+    const models = (data && data.models) || [];
+    const sessions = (data && data.sessions) || [];
+    if (!models.length && !sessions.length) {
+      panel.appendChild(el('div', 'muted', 'No usage recorded on ' + date + '.'));
+      return;
+    }
+    if (models.length) {
+      panel.appendChild(el('div', 'detail-section-title', 'Per-model breakdown'));
+      const rows = models.map((m) => [
+        m.model || '',
+        String(m.sessions),
+        String(m.api_calls),
+        fmtTokens(m.input_tokens),
+        fmtTokens(m.output_tokens),
+        fmtTokens(m.total_tokens),
+        fmtCost(m.estimated_cost_usd),
+      ]);
+      panel.appendChild(makeTable(
+        ['Model', 'Sessions', 'API calls', 'Input', 'Output', 'Total', 'Cost'],
+        rows,
+        new Set([1, 2, 3, 4, 5, 6])));
+    }
+    if (sessions.length) {
+      panel.appendChild(el('div', 'detail-section-title', 'Sessions on ' + date));
+      const rows = sessions.map((s) => [
+        s.id || '',
+        s.source || '',
+        s.model || '',
+        s.display_name || '',
+        fmtTokens(s.input_tokens),
+        fmtTokens(s.output_tokens),
+        fmtTokens(s.total_tokens),
+        fmtCost(s.estimated_cost_usd),
+        relTime(s.started_at_iso),
+        s.active ? '● live' : (s.ended_at_iso || '—'),
+      ]);
+      panel.appendChild(makeTable(
+        ['ID', 'Source', 'Model', 'Name', 'Input', 'Output', 'Total', 'Cost', 'Started', 'Ended'],
+        rows,
+        new Set([4, 5, 6, 7])));
+    } else {
+      panel.appendChild(el('div', 'muted', 'No sessions on ' + date + '.'));
+    }
+  }
+
   function render(payload) {
     hideBanners();
     renderFresh(payload);
@@ -675,6 +1081,8 @@ HTML_PAGE = """<!DOCTYPE html>
     renderModels(models, indexMap, dates, byDateModel, totalAll);
     renderTrend(trend, models, byDateModel);
     renderSessions(payload.sessions || []);
+    recordLiveSample(models);
+    renderLiveMonitor(models);
   }
 
   function load() {
@@ -689,6 +1097,7 @@ HTML_PAGE = """<!DOCTYPE html>
       })
       .then((payload) => { hideBanners(); render(payload); })
       .catch((err) => { showError(String(err && err.message ? err.message : err)); });
+    loadCalendar();
   }
 
   load();

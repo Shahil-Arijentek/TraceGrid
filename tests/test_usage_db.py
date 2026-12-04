@@ -290,3 +290,113 @@ class TestRetry(TempDBTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCalendar(TempDBTestCase):
+    def test_returns_dates_and_models_within_cutoff(self):
+        rows = self.db.calendar(months=6)
+        dates = {r["date"] for r in rows}
+        today = datetime.now().date().isoformat()
+        self.assertIn(today, dates)
+        for r in rows:
+            self.assertEqual(set(r.keys()), {"date", "model", "total_tokens"})
+            self.assertGreaterEqual(r["total_tokens"], 0)
+        total = sum(r["total_tokens"] for r in rows)
+        self.assertEqual(total, 25101 + 2219 + 1000 + 500)
+
+    def test_calendar_excludes_old_days_and_includes_in_long_window(self):
+        backdated = time.time() - (200 * 86400.0)
+        old_date = datetime.fromtimestamp(backdated).date().isoformat()
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("s_old_cal", "cli", "Old Cal Session", "model-a", backdated,
+             backdated + 600, 700, 300, 0, 0, 0, 0.01),
+        )
+        conn.execute(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("s_old_cal", "model-a", 1, 700, 300, 0, 0, 0, 0.01,
+             backdated, backdated + 600),
+        )
+        conn.commit()
+        conn.close()
+
+        short_rows = self.db.calendar(months=6)
+        self.assertNotIn(old_date, {r["date"] for r in short_rows})
+        long_rows = self.db.calendar(months=12)
+        self.assertIn(old_date, {r["date"] for r in long_rows})
+
+    def test_calendar_groups_per_model_per_date(self):
+        rows = self.db.calendar(months=6)
+        for r in rows:
+            self.assertEqual(r["date"], datetime.now().date().isoformat())
+        by_model = {}
+        for r in rows:
+            by_model[r["model"]] = by_model.get(r["model"], 0) + r["total_tokens"]
+        self.assertEqual(by_model.get("model-a"), 25101 + 2219 + 1000 + 500)
+        self.assertEqual(by_model.get("model-b"), 0)
+
+
+class TestDay(TempDBTestCase):
+    def test_day_filters_models_and_sessions(self):
+        today = datetime.now().date().isoformat()
+        d = self.db.day(today)
+        self.assertEqual(set(d.keys()), {"models", "sessions"})
+        models = {m["model"]: m for m in d["models"]}
+        self.assertIn("model-a", models)
+        a = models["model-a"]
+        for key in ["model", "sessions", "api_calls", "input_tokens",
+                    "output_tokens", "cache_read_tokens", "cache_write_tokens",
+                    "reasoning_tokens", "total_tokens", "estimated_cost_usd",
+                    "last_seen_iso"]:
+            self.assertIn(key, a)
+        self.assertEqual(a["sessions"], 2)
+        self.assertEqual(a["api_calls"], 3 + 2)
+        self.assertEqual(a["input_tokens"], 25101 + 1000)
+        self.assertEqual(a["output_tokens"], 2219 + 500)
+        self.assertEqual(a["total_tokens"], 25101 + 2219 + 1000 + 500)
+        b = models["model-b"]
+        self.assertEqual(b["total_tokens"], 0)
+        self.assertAlmostEqual(a["estimated_cost_usd"], 0.03 + 0.02)
+
+        by_id = {s["id"]: s for s in d["sessions"]}
+        self.assertEqual(set(by_id), {"s1", "s2", "s3"})
+        for key in ["id", "source", "model", "display_name", "input_tokens",
+                    "output_tokens", "total_tokens", "estimated_cost_usd",
+                    "started_at_iso", "ended_at_iso", "active"]:
+            self.assertIn(key, by_id["s1"])
+        self.assertFalse(by_id["s1"]["active"])
+        self.assertTrue(by_id["s3"]["active"])
+        self.assertIsNone(by_id["s3"]["ended_at_iso"])
+
+    def test_day_excludes_other_dates(self):
+        backdated = time.time() - (200 * 86400.0)
+        old_date = datetime.fromtimestamp(backdated).date().isoformat()
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("s_old_2", "cli", "Old Day Session", "model-a", backdated,
+             backdated + 600, 700, 300, 0, 0, 0, 0.01),
+        )
+        conn.execute(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("s_old_2", "model-a", 1, 700, 300, 0, 0, 0, 0.01,
+             backdated, backdated + 600),
+        )
+        conn.commit()
+        conn.close()
+
+        today = datetime.now().date().isoformat()
+        d_today = self.db.day(today)
+        self.assertEqual({s["id"] for s in d_today["sessions"]},
+                         {"s1", "s2", "s3"})
+        d_old = self.db.day(old_date)
+        self.assertEqual({s["id"] for s in d_old["sessions"]}, {"s_old_2"})
+        self.assertEqual(d_old["models"][0]["model"], "model-a")
+        self.assertEqual(d_old["models"][0]["total_tokens"], 1000)
+
+    def test_day_malformed_date_raises(self):
+        for bad in ["not-a-date", "2026-13-45", "2026-02-30", "2026-1-5",
+                    "2026/12/04", ""]:
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {bad!r}"):
+                self.db.day(bad)

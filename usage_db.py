@@ -186,3 +186,122 @@ class UsageDB:
             return out
 
         return self._read(query)
+
+    def calendar(self, months=6):
+        """Per-model, per-local-date token totals for the last `months` months."""
+        cutoff = time.time() - months * 30.4375 * 86400.0
+
+        def query(conn):
+            rows = conn.execute("""
+                SELECT s.started_at, m.model,
+                       COALESCE(SUM(m.input_tokens + m.output_tokens), 0) AS total
+                FROM sessions s
+                JOIN session_model_usage m ON m.session_id = s.id
+                GROUP BY s.id, m.model
+            """).fetchall()
+            buckets = {}
+            for started_at, model, total in rows:
+                if started_at is None or started_at < cutoff:
+                    continue
+                day = datetime.fromtimestamp(started_at).date().isoformat()
+                key = (day, model)
+                buckets[key] = buckets.get(key, 0) + total
+            return [{"date": day, "model": model, "total_tokens": total}
+                    for (day, model), total in sorted(buckets.items())]
+
+        return self._read(query)
+
+    def day(self, date_iso):
+        """Models + sessions filtered to one local date ('YYYY-MM-DD')."""
+        try:
+            parsed = datetime.strptime(date_iso, "%Y-%m-%d")
+        except (ValueError, TypeError):
+            raise ValueError(f"invalid date: {date_iso!r}")
+        if parsed.date().isoformat() != date_iso:
+            raise ValueError(f"invalid date: {date_iso!r}")
+        target_date = parsed.date()
+
+        def query(conn):
+            sess_rows = conn.execute("""
+                SELECT id, source, model, display_name,
+                       COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
+                       COALESCE(estimated_cost_usd, 0), started_at, ended_at
+                FROM sessions
+                ORDER BY started_at DESC
+            """).fetchall()
+            sessions = []
+            for (id_, source, model, display_name, input_tokens, output_tokens,
+                 cost, started_at, ended_at) in sess_rows:
+                if started_at is None:
+                    continue
+                if datetime.fromtimestamp(started_at).date() != target_date:
+                    continue
+                sessions.append({
+                    "id": id_,
+                    "source": source,
+                    "model": model,
+                    "display_name": display_name,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "total_tokens": input_tokens + output_tokens,
+                    "estimated_cost_usd": cost,
+                    "started_at_iso": _iso(started_at),
+                    "ended_at_iso": _iso(ended_at),
+                    "active": ended_at is None,
+                })
+
+            mu_rows = conn.execute("""
+                SELECT s.started_at, m.model, m.session_id,
+                       COALESCE(m.api_call_count, 0), COALESCE(m.input_tokens, 0),
+                       COALESCE(m.output_tokens, 0), COALESCE(m.cache_read_tokens, 0),
+                       COALESCE(m.cache_write_tokens, 0), COALESCE(m.reasoning_tokens, 0),
+                       COALESCE(m.estimated_cost_usd, 0), m.last_seen
+                FROM sessions s
+                JOIN session_model_usage m ON m.session_id = s.id
+            """).fetchall()
+            agg = {}
+            for started_at, model, session_id, api_calls, in_tok, out_tok, \
+                    cache_r, cache_w, reasoning, cost, last_seen in mu_rows:
+                if started_at is None:
+                    continue
+                if datetime.fromtimestamp(started_at).date() != target_date:
+                    continue
+                a = agg.get(model)
+                if a is None:
+                    a = {"model": model, "sessions": set(), "api_calls": 0,
+                         "input_tokens": 0, "output_tokens": 0,
+                         "cache_read_tokens": 0, "cache_write_tokens": 0,
+                         "reasoning_tokens": 0, "estimated_cost_usd": 0.0,
+                         "last_seen": None}
+                    agg[model] = a
+                a["sessions"].add(session_id)
+                a["api_calls"] += api_calls
+                a["input_tokens"] += in_tok
+                a["output_tokens"] += out_tok
+                a["cache_read_tokens"] += cache_r
+                a["cache_write_tokens"] += cache_w
+                a["reasoning_tokens"] += reasoning
+                a["estimated_cost_usd"] += cost
+                if last_seen is not None and (a["last_seen"] is None or last_seen > a["last_seen"]):
+                    a["last_seen"] = last_seen
+
+            models = []
+            for a in agg.values():
+                total = a["input_tokens"] + a["output_tokens"]
+                models.append({
+                    "model": a["model"],
+                    "sessions": len(a["sessions"]),
+                    "api_calls": a["api_calls"],
+                    "input_tokens": a["input_tokens"],
+                    "output_tokens": a["output_tokens"],
+                    "cache_read_tokens": a["cache_read_tokens"],
+                    "cache_write_tokens": a["cache_write_tokens"],
+                    "reasoning_tokens": a["reasoning_tokens"],
+                    "total_tokens": total,
+                    "estimated_cost_usd": a["estimated_cost_usd"],
+                    "last_seen_iso": _iso(a["last_seen"]),
+                })
+            models.sort(key=lambda r: r["total_tokens"], reverse=True)
+            return {"models": models, "sessions": sessions}
+
+        return self._read(query)
