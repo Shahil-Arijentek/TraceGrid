@@ -98,3 +98,19 @@ Schema the queries rely on (verified live):
 - [ ] **Step 3: Implement** per spec addendum: SVG multi-line trend (top-5 models + "other", 14 days incl. today, dots, legend, gridlines, K/M y-labels); summary-card live deltas between polls + fresh-data badge; per-model sparkline + share bar; sessions table active-row highlight + relative times; overall typography/spacing polish. All dynamic strings still via textContent/DOM; no external assets.
 - [ ] **Step 4: Run full suite** → PASS (28+).
 - [ ] **Step 5: Commit** `git add -A && git commit -m "feat: line-chart trend with live deltas and clarity pass"`
+
+### Task 5: Moving live graph + calendar drill-down (user steering 2026-12-04 #2)
+
+**Files:**
+- Modify: `usage_db.py` (add `calendar(months=6)`, `day(date_iso)`)
+- Modify: `dashboard.py` (two new GET endpoints; live-monitor + calendar UI)
+- Modify: `tests/test_usage_db.py`, `tests/test_dashboard.py` (new tests)
+
+**Interfaces:**
+- Produces: `UsageDB.calendar(months=6) -> list[dict]` (keys: date 'YYYY-MM-DD' local, model, total_tokens); `UsageDB.day(date_iso) -> dict` (keys: models [same shape as per_model rows but filtered to that local date], sessions [same shape as recent_sessions rows, filtered]); HTTP GET /api/calendar -> {"calendar": [...]}; GET /api/day/YYYY-MM-DD -> day dict; 404 on malformed date; existing endpoints/payload unchanged.
+
+- [ ] **Step 1: Failing tests** — usage_db: calendar returns only dates >= cutoff, grouped per model per local date; day('YYYY-MM-DD') filters models+sessions to that date; malformed date raises ValueError. dashboard: /api/calendar 200 with key; /api/day/<valid fixture date> 200 with models+sessions; /api/day/not-a-date 404; HTML contains live-monitor scaffolding (id="livemonitor") and calendar scaffolding (id="calendar").
+- [ ] **Step 2: Run suite → new tests FAIL.**
+- [ ] **Step 3: Implement** — usage_db methods (same ro-connection/retry contract); dashboard endpoints reusing the isfile pre-check + degraded pattern; UI per spec Addendum 2 (sliding 15-min live monitor sampled client-side from /api/stats polls; 6-month calendar heatmap; click-date detail panel; textContent-only).
+- [ ] **Step 4: Full suite PASS (35+).**
+- [ ] **Step 5: Commit** `git add -A && git commit -m "feat: live usage monitor + calendar heatmap with day drill-down"`

@@ -60,3 +60,21 @@ live tracking, improve overall clarity. Decisions:
 - Sessions table highlights active rows and shows relative times ("3m ago").
 - Constraints unchanged: stdlib-only, no CDN, textContent/DOM-only rendering, /api/stats payload
   shape unchanged (models/trend already carry everything needed).
+
+## Addendum 2 (2026-12-04, user steering): moving live graph + calendar drill-down
+User saw the line-chart UI and asked for: (a) a graph that MOVES with live usage rather than a
+static daily trend, and (b) calendar-based usage with click-a-date drill-down. Decisions:
+- LIVE MONITOR section (new, above the 14-day trend): client-side sampler records a snapshot of
+  per-model total_tokens every poll; renders a continuously sliding window (last 15 minutes) with
+  one line per top model, y = tokens accrued since page load, plus a tokens/min rate per line.
+  Lines extend right every poll and the window slides left (page-lifetime data; labeled
+  "since page load"). Rationale: the DB has no per-minute token history, so honest minute-
+  resolution motion comes from sampling the live totals; no backend invention of fake history.
+- CALENDAR HEATMAP (new, below the trend): last 6 months as month grids (GitHub-style), color
+  intensity = that day's total tokens (from sessions + session_model_usage). Clicking a date
+  opens a day detail panel: per-model token breakdown + that day's sessions.
+- Backend additions (real, tested): usage_db.calendar(months=6) -> [{date, model, total_tokens}]
+  and usage_db.day(date_iso) -> {models: [...], sessions: [...]}; dashboard.py serves
+  GET /api/calendar and GET /api/day/YYYY-MM-DD as JSON, same error contract (503 missing DB,
+  degraded on busy). /api/stats payload unchanged.
+- Constraints unchanged: stdlib-only, offline page, textContent/DOM-only rendering, read-only DB.
