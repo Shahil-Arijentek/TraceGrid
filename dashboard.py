@@ -141,68 +141,115 @@ HTML_PAGE = """<!DOCTYPE html>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; background: #0f1420; color: #e6e9f0; font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-  header { padding: 18px 24px; border-bottom: 1px solid #232b3d; display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-  h1 { font-size: 1.25rem; margin: 0; }
-  #generatedAt { color: #8b93a7; font-size: 0.8rem; }
+  header { padding: 14px 24px; border-bottom: 1px solid #232b3d; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; position: sticky; top: 0; background: #0f1420; z-index: 10; }
+  h1 { font-size: 1.15rem; margin: 0; letter-spacing: 0.01em; }
+  .header-meta { display: flex; align-items: center; gap: 12px; }
+  #generatedAt { color: #8b93a7; font-size: 0.78rem; }
+  .live-badge { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; padding: 3px 10px; border-radius: 999px; border: 1px solid #232b3d; color: #8b93a7; user-select: none; }
+  .live-badge.fresh { color: #4ade80; border-color: rgba(74,222,128,.35); background: rgba(74,222,128,.08); animation: pulse 1.6s ease-in-out infinite; }
+  .live-badge.stale { color: #8b93a7; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
   #degradedBanner, #errorBanner { display: none; padding: 8px 24px; font-size: 0.85rem; border-bottom: 1px solid #232b3d; }
   #degradedBanner { background: #3b2a12; color: #ffcf87; }
   #errorBanner { background: #3a1a1a; color: #ffb0b0; }
   main { padding: 20px 24px; max-width: 1440px; margin: 0 auto; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-  .card { background: #171e2e; border: 1px solid #232b3d; border-radius: 10px; padding: 12px 14px; }
-  .card .label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: #8b93a7; }
-  .card .value { font-size: 1.3rem; font-weight: 700; margin-top: 4px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: #171e2e; border: 1px solid #232b3d; border-radius: 12px; padding: 12px 14px; transition: transform .15s ease, border-color .15s ease; }
+  .card:hover { transform: translateY(-1px); border-color: #2e3a52; }
+  .card .label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.07em; color: #8b93a7; }
+  .card .value { font-size: 1.35rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .delta { font-size: 0.72rem; font-weight: 600; color: #4ade80; margin-top: 2px; min-height: 1.1em; }
   .card .sub { font-size: 0.72rem; color: #8b93a7; margin-top: 2px; }
-  h2 { font-size: 1.05rem; margin: 28px 0 10px; color: #aeb6c6; }
-  table { width: 100%; border-collapse: collapse; background: #171e2e; border: 1px solid #232b3d; border-radius: 10px; overflow: hidden; font-size: 0.85rem; }
-  thead th { text-align: left; padding: 8px 10px; background: #10151f; color: #8b93a7; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #232b3d; white-space: nowrap; }
-  tbody td { padding: 7px 10px; border-bottom: 1px solid #1c2333; }
+  .live-delta { margin: 10px 2px 0; font-size: 0.8rem; color: #aeb6c6; min-height: 1.4em; }
+  .live-delta strong { color: #4ade80; font-weight: 700; }
+  .live-delta.hidden { visibility: hidden; }
+  .table-wrap table { min-width: 720px; }
+  h2 { font-size: 0.95rem; margin: 30px 0 12px; color: #aeb6c6; text-transform: uppercase; letter-spacing: 0.09em; border-left: 3px solid #5b9bf5; padding-left: 10px; }
+  .table-wrap { overflow-x: auto; background: #171e2e; border: 1px solid #232b3d; border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; white-space: nowrap; }
+  thead th { text-align: left; padding: 9px 10px; background: #10151f; color: #8b93a7; font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid #232b3d; white-space: nowrap; }
+  tbody td { padding: 7px 10px; border-bottom: 1px solid #1c2333; vertical-align: middle; }
   tbody tr:last-child td { border-bottom: none; }
+  tbody tr { transition: background .12s ease; }
+  tbody tr:hover { background: #1b2334; }
+  tbody tr.active-row { background: rgba(74, 222, 128, 0.06); box-shadow: inset 3px 0 0 #4ade80; }
+  tbody tr.active-row:hover { background: rgba(74, 222, 128, 0.11); }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #trendChart { background: #171e2e; border: 1px solid #232b3d; border-radius: 10px; padding: 14px 14px 8px; }
-  svg { width: 100%; height: 230px; display: block; }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 6px 0 8px; font-size: 0.78rem; }
-  .legend .item { display: flex; align-items: center; gap: 6px; }
-  .legend .dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }
-  .active-mark { color: #4ade80; font-weight: 700; }
-  footer { color: #5c6478; font-size: 0.75rem; padding: 18px 24px 30px; text-align: center; }
+  .name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .muted { color: #8b93a7; }
+  .rel { color: #9aa3b8; white-space: nowrap; }
+  .active-mark { color: #4ade80; font-weight: 700; white-space: nowrap; }
+  .chart-card { background: #171e2e; border: 1px solid #232b3d; border-radius: 12px; padding: 16px 16px 10px; }
+  svg#trendSvg { width: 100%; height: auto; display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 6px; padding: 0 4px; font-size: 0.78rem; }
+  .legend .item { display: flex; align-items: center; gap: 6px; color: #c8cfdd; }
+  .legend .dot { width: 11px; height: 3px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }
+  .legend .total { color: #8b93a7; font-variant-numeric: tabular-nums; }
+  .sparkline { width: 96px; height: 28px; display: block; }
+  .share-wrap { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+  .share-bar { flex: 1 1 auto; height: 6px; background: #10151f; border-radius: 4px; overflow: hidden; }
+  .share-fill { height: 100%; border-radius: 4px; transition: width .4s ease; }
+  .share-pct { font-size: 0.72rem; color: #8b93a7; font-variant-numeric: tabular-nums; min-width: 42px; text-align: right; }
+  footer { color: #5c6478; font-size: 0.75rem; padding: 20px 24px 34px; text-align: center; }
+  @media (max-width: 700px) {
+    .name { max-width: 130px; }
+    h1 { font-size: 1rem; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>Hermes Token Usage</h1>
-  <span id="generatedAt">Loading…</span>
+  <div class="header-meta">
+    <span id="liveBadge" class="live-badge">● LIVE</span>
+    <span id="generatedAt">Loading…</span>
+  </div>
 </header>
 <div id="degradedBanner"></div>
 <div id="errorBanner"></div>
 <main>
   <div class="cards" id="summaryCards"></div>
+  <div id="liveDelta" class="live-delta hidden" aria-live="polite"></div>
   <h2>Per-model usage</h2>
+  <div class="table-wrap">
   <table id="modelsTable">
-    <thead><tr><th>Model</th><th class="num">Sessions</th><th class="num">API calls</th><th class="num">Input</th><th class="num">Output</th><th class="num">Total</th><th class="num">Est. cost</th><th>Last seen</th></tr></thead>
+    <thead><tr><th>Model</th><th class="num">Sessions</th><th class="num">API calls</th><th class="num">Input</th><th class="num">Output</th><th class="num">Total</th><th>Share</th><th>14d trend</th><th class="num">Est. cost</th><th>Last seen</th></tr></thead>
     <tbody id="modelsBody"></tbody>
   </table>
+  </div>
   <h2>14-day token trend</h2>
-  <div id="trendChart">
-    <svg id="trendSvg" viewBox="0 0 720 230" preserveAspectRatio="none" role="img" aria-label="Daily token usage stacked bar chart"></svg>
+  <div id="linechart" class="chart-card">
+    <svg id="trendSvg" viewBox="0 0 760 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Daily token usage line chart"></svg>
     <div class="legend" id="trendLegend"></div>
   </div>
   <h2>Recent sessions</h2>
+  <div class="table-wrap">
   <table id="sessionsTable">
     <thead><tr><th>ID</th><th>Source</th><th>Model</th><th>Name</th><th class="num">Input</th><th class="num">Output</th><th class="num">Total</th><th class="num">Cost</th><th>Started</th><th>Ended</th><th></th></tr></thead>
     <tbody id="sessionsBody"></tbody>
   </table>
+  </div>
 </main>
 <footer>Refreshes every 5 s · local read-only view of the Hermes state database</footer>
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
+  const SVG_NS = 'http://www.w3.org/2000/svg';
   const PALETTE = ['#5b9bf5', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#22d3ee', '#f87171', '#facc15', '#4ade80', '#fb923c', '#94a3b8', '#c084fc'];
+  const OTHER_COLOR = '#94a3b8';
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  let prevSummary = null;
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function svgEl(name, attrs, text) {
+    const node = document.createElementNS(SVG_NS, name);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, String(v));
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
   }
@@ -223,6 +270,55 @@ HTML_PAGE = """<!DOCTYPE html>
     return '$' + n.toFixed(2);
   }
 
+  function fmtDeltaTokens(v) {
+    const n = Number(v);
+    if (!isFinite(n) || n === 0) return '';
+    const sign = n > 0 ? '+' : '−';
+    return sign + fmtTokens(Math.abs(n));
+  }
+
+  function fmtDeltaCost(v) {
+    const n = Number(v);
+    if (!isFinite(n) || n === 0) return '';
+    const sign = n > 0 ? '+' : '−';
+    return sign + '$' + Math.abs(n).toFixed(2);
+  }
+
+  function fmtDeltaCount(v) {
+    const n = Number(v);
+    if (!isFinite(n) || n === 0) return '';
+    return (n > 0 ? '+' : '−') + Math.abs(Math.trunc(n));
+  }
+
+  function fmtDateKey(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+  }
+
+  function last14Days() {
+    const today = new Date();
+    const out = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(today.getTime() - i * DAY_MS);
+      out.push(fmtDateKey(d));
+    }
+    return out;
+  }
+
+  function relTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(String(iso).replace(' ', 'T'));
+    if (isNaN(d.getTime())) return String(iso);
+    const diff = (Date.now() - d.getTime()) / 1000;
+    if (diff < 0) return 'just now';
+    if (diff < 60) return Math.floor(diff) + 's ago';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+    return Math.floor(diff / 86400) + 'd ago';
+  }
+
   function modelIndexMap(models) {
     const map = new Map();
     (models || []).forEach((m, i) => map.set(m.model, i));
@@ -234,33 +330,77 @@ HTML_PAGE = """<!DOCTYPE html>
     return PALETTE[i % PALETTE.length];
   }
 
+  function seriesFor(model, dates, byDateModel) {
+    return dates.map((d) => {
+      const m = byDateModel.get(d);
+      return m ? (m.get(model) || 0) : 0;
+    });
+  }
+
   function renderSummary(summary) {
+    const prev = prevSummary;
     const cards = [
-      ['Total tokens', fmtTokens(summary.total_tokens), 'in ' + fmtTokens(summary.input_tokens) + ' · out ' + fmtTokens(summary.output_tokens)],
-      ['Sessions', String(summary.sessions), String(summary.active_sessions) + ' active'],
-      ['Est. cost', fmtCost(summary.estimated_cost_usd), 'all models'],
-      ['Input', fmtTokens(summary.input_tokens), 'prompt tokens'],
-      ['Output', fmtTokens(summary.output_tokens), 'completion tokens'],
-      ['Cache read', fmtTokens(summary.cache_read_tokens), 'cache'],
-      ['Cache write', fmtTokens(summary.cache_write_tokens), 'cache'],
-      ['Active sessions', String(summary.active_sessions), String(summary.sessions) + ' total'],
+      { label: 'Total tokens', key: 'total_tokens', kind: 'tokens', value: fmtTokens(summary.total_tokens), sub: 'in ' + fmtTokens(summary.input_tokens) + ' · out ' + fmtTokens(summary.output_tokens) },
+      { label: 'Sessions', key: 'sessions', kind: 'count', value: String(summary.sessions), sub: String(summary.active_sessions) + ' active' },
+      { label: 'Est. cost', key: 'estimated_cost_usd', kind: 'cost', value: fmtCost(summary.estimated_cost_usd), sub: 'all models' },
+      { label: 'Input', key: 'input_tokens', kind: 'tokens', value: fmtTokens(summary.input_tokens), sub: 'prompt tokens' },
+      { label: 'Output', key: 'output_tokens', kind: 'tokens', value: fmtTokens(summary.output_tokens), sub: 'completion tokens' },
+      { label: 'Cache read', key: 'cache_read_tokens', kind: 'tokens', value: fmtTokens(summary.cache_read_tokens), sub: 'cache' },
+      { label: 'Cache write', key: 'cache_write_tokens', kind: 'tokens', value: fmtTokens(summary.cache_write_tokens), sub: 'cache' },
+      { label: 'Active sessions', key: 'active_sessions', kind: 'count', value: String(summary.active_sessions), sub: String(summary.sessions) + ' total' },
     ];
     const box = $('summaryCards');
     box.textContent = '';
-    for (const [label, value, sub] of cards) {
+    for (const c of cards) {
       const card = el('div', 'card');
-      card.appendChild(el('div', 'label', label));
-      card.appendChild(el('div', 'value', value));
-      card.appendChild(el('div', 'sub', sub));
+      card.appendChild(el('div', 'label', c.label));
+      card.appendChild(el('div', 'value', c.value));
+      if (prev) {
+        const delta = (Number(summary[c.key]) || 0) - (Number(prev[c.key]) || 0);
+        const deltaText = c.kind === 'cost' ? fmtDeltaCost(delta) : c.kind === 'count' ? fmtDeltaCount(delta) : fmtDeltaTokens(delta);
+        const deltaEl = el('div', 'delta', deltaText);
+        if (!deltaText) deltaEl.style.visibility = 'hidden';
+        card.appendChild(deltaEl);
+      } else {
+        card.appendChild(el('div', 'delta', ''));
+      }
+      card.appendChild(el('div', 'sub', c.sub));
       box.appendChild(card);
     }
+    const live = $('liveDelta');
+    live.textContent = '';
+    if (prev) {
+      const dTokens = (Number(summary.total_tokens) || 0) - (Number(prev.total_tokens) || 0);
+      const dSessions = (Number(summary.sessions) || 0) - (Number(prev.sessions) || 0);
+      const parts = [];
+      if (dTokens !== 0) parts.push([fmtDeltaTokens(dTokens), 'tokens']);
+      if (dSessions !== 0) parts.push([fmtDeltaCount(dSessions), Math.abs(dSessions) === 1 ? 'session' : 'sessions']);
+      if (parts.length) {
+        live.appendChild(document.createTextNode('Since last refresh: '));
+        for (let i = 0; i < parts.length; i++) {
+          if (i > 0) live.appendChild(document.createTextNode(' · '));
+          const strong = document.createElement('strong');
+          strong.textContent = parts[i][0];
+          live.appendChild(strong);
+          live.appendChild(document.createTextNode(' ' + parts[i][1]));
+        }
+        live.classList.remove('hidden');
+      } else {
+        live.appendChild(document.createTextNode('Since last refresh: no change'));
+        live.classList.remove('hidden');
+      }
+    } else {
+      live.classList.add('hidden');
+    }
+    prevSummary = JSON.parse(JSON.stringify(summary || {}));
   }
 
-  function renderModels(models, indexMap) {
+  function renderModels(models, indexMap, dates, byDateModel, totalAll) {
     const body = $('modelsBody');
     body.textContent = '';
     for (const m of models || []) {
       const tr = el('tr');
+      const color = colorFor(m.model, indexMap);
       const tdName = el('td', 'name');
       const dot = el('span');
       dot.style.display = 'inline-block';
@@ -269,7 +409,7 @@ HTML_PAGE = """<!DOCTYPE html>
       dot.style.borderRadius = '2px';
       dot.style.marginRight = '7px';
       dot.style.verticalAlign = 'middle';
-      dot.style.backgroundColor = colorFor(m.model, indexMap);
+      dot.style.backgroundColor = color;
       tdName.appendChild(dot);
       tdName.appendChild(document.createTextNode(m.model || ''));
       tr.appendChild(tdName);
@@ -278,29 +418,72 @@ HTML_PAGE = """<!DOCTYPE html>
       tr.appendChild(el('td', 'num', fmtTokens(m.input_tokens)));
       tr.appendChild(el('td', 'num', fmtTokens(m.output_tokens)));
       tr.appendChild(el('td', 'num', fmtTokens(m.total_tokens)));
+      const share = totalAll > 0 ? (m.total_tokens / totalAll) : 0;
+      const tdShare = el('td');
+      const shareWrap = el('div', 'share-wrap');
+      const shareBar = el('div', 'share-bar');
+      const shareFill = el('div', 'share-fill');
+      shareFill.style.width = (share * 100).toFixed(1) + '%';
+      shareFill.style.backgroundColor = color;
+      shareBar.appendChild(shareFill);
+      shareWrap.appendChild(shareBar);
+      shareWrap.appendChild(el('span', 'share-pct', (share * 100).toFixed(1) + '%'));
+      tdShare.appendChild(shareWrap);
+      tr.appendChild(tdShare);
+      const tdSpark = el('td');
+      tdSpark.appendChild(sparklineFor(m.model, dates, byDateModel, color));
+      tr.appendChild(tdSpark);
       tr.appendChild(el('td', 'num', fmtCost(m.estimated_cost_usd)));
-      tr.appendChild(el('td', null, m.last_seen_iso || '—'));
+      tr.appendChild(el('td', 'rel', relTime(m.last_seen_iso)));
       body.appendChild(tr);
     }
     if (!models || models.length === 0) {
       const tr = el('tr');
       tr.appendChild(el('td', 'name', 'No model usage recorded yet'));
-      tr.appendChild(el('td', 'num', ''));
-      tr.appendChild(el('td', 'num', ''));
-      tr.appendChild(el('td', 'num', ''));
-      tr.appendChild(el('td', 'num', ''));
-      tr.appendChild(el('td', 'num', ''));
-      tr.appendChild(el('td', 'num', ''));
-      tr.appendChild(el('td', null, ''));
+      for (let i = 0; i < 9; i++) tr.appendChild(el('td', null, ''));
       body.appendChild(tr);
     }
   }
 
-  function svgEl(name, attrs, text) {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
-    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, String(v));
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
+  function sparklineFor(model, dates, byDateModel, color) {
+    const w = 96, h = 28, pad = 3;
+    const values = seriesFor(model, dates, byDateModel);
+    const maxV = Math.max(1, ...values);
+    const step = (w - pad * 2) / (values.length - 1 || 1);
+    const pts = values.map((v, i) => [pad + i * step, pad + (h - pad * 2) * (1 - v / maxV)]);
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'sparkline');
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(h));
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    // soft area under the line
+    let area = 'M ' + pts[0][0].toFixed(2) + ' ' + h;
+    for (const p of pts) area += ' L ' + p[0].toFixed(2) + ' ' + p[1].toFixed(2);
+    area += ' L ' + pts[pts.length - 1][0].toFixed(2) + ' ' + h + ' Z';
+    const areaPath = document.createElementNS(SVG_NS, 'path');
+    areaPath.setAttribute('d', area);
+    areaPath.setAttribute('fill', color);
+    areaPath.setAttribute('opacity', '0.14');
+    svg.appendChild(areaPath);
+    const poly = document.createElementNS(SVG_NS, 'polyline');
+    poly.setAttribute('points', pts.map((p) => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' '));
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', color);
+    poly.setAttribute('stroke-width', '1.6');
+    poly.setAttribute('stroke-linecap', 'round');
+    poly.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(poly);
+    for (const p of pts) {
+      const c = document.createElementNS(SVG_NS, 'circle');
+      c.setAttribute('cx', p[0].toFixed(2));
+      c.setAttribute('cy', p[1].toFixed(2));
+      c.setAttribute('r', '1.6');
+      c.setAttribute('fill', color);
+      svg.appendChild(c);
+    }
+    return svg;
   }
 
   function renderTrend(rows, models) {
@@ -309,68 +492,110 @@ HTML_PAGE = """<!DOCTYPE html>
     svg.textContent = '';
     legend.textContent = '';
 
-    const byDate = new Map();
+    const dates = last14Days();
+    const byDateModel = new Map();
     for (const r of rows || []) {
       if (!r || !r.date || !r.model) continue;
-      if (!byDate.has(r.date)) byDate.set(r.date, new Map());
-      const m = byDate.get(r.date);
-      m.set(r.model, (m.get(r.model) || 0) + (Number(r.total_tokens) || 0));
+      if (!byDateModel.has(r.date)) byDateModel.set(r.date, new Map());
+      const mm = byDateModel.get(r.date);
+      mm.set(r.model, (mm.get(r.model) || 0) + (Number(r.total_tokens) || 0));
     }
-    const dates = [...byDate.keys()].sort().slice(-14);
+
     const indexMap = modelIndexMap(models);
 
-    const uniq = new Set();
-    for (const d of dates) for (const m of byDate.get(d).keys()) uniq.add(m);
-    const modelNames = [...uniq];
+    // rank models by total tokens in the 14-day window
+    const modelTotals = new Map();
+    for (const [d, m] of byDateModel) {
+      for (const [model, v] of m) {
+        modelTotals.set(model, (modelTotals.get(model) || 0) + v);
+      }
+    }
+    const orderIndex = new Map();
+    (models || []).forEach((m, i) => orderIndex.set(m.model, i));
+    const ranked = [...modelTotals.entries()].sort((a, b) =>
+      (b[1] - a[1]) || ((orderIndex.get(a[0]) ?? 99) - (orderIndex.get(b[0]) ?? 99)));
+    const topNames = ranked.slice(0, 5).map(([n]) => n);
+    const otherNames = ranked.slice(5).map(([n]) => n);
 
-    for (const m of modelNames) {
+    const seriesMeta = topNames.map((name) => ({
+      key: name,
+      label: name,
+      color: colorFor(name, indexMap),
+      total: modelTotals.get(name) || 0,
+    }));
+    const otherTotal = otherNames.reduce((sum, n) => sum + (modelTotals.get(n) || 0), 0);
+    if (otherNames.length) {
+      seriesMeta.push({ key: '__other__', label: 'other', color: OTHER_COLOR, total: otherTotal });
+    }
+
+    const seriesData = seriesMeta.map((s) => dates.map((d) => {
+      const m = byDateModel.get(d);
+      if (!m) return 0;
+      if (s.key === '__other__') {
+        let sum = 0;
+        for (const n of otherNames) sum += (m.get(n) || 0);
+        return sum;
+      }
+      return m.get(s.key) || 0;
+    }));
+
+    for (const s of seriesMeta) {
       const item = el('span', 'item');
       const dot = el('span', 'dot');
-      dot.style.backgroundColor = colorFor(m, indexMap);
+      dot.style.backgroundColor = s.color;
       item.appendChild(dot);
-      item.appendChild(el('span', null, m));
+      item.appendChild(el('span', null, s.label));
+      item.appendChild(el('span', 'total', fmtTokens(s.total)));
       legend.appendChild(item);
     }
 
-    if (dates.length === 0) {
-      svg.appendChild(svgEl('text', { x: 360, y: 115, 'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 14 }, 'No trend data'));
+    if (seriesData.length === 0 || !seriesData.some((arr) => arr.some((v) => v > 0))) {
+      svg.appendChild(svgEl('text', { x: 380, y: 140, 'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 14 }, 'No trend data'));
       return;
     }
 
-    const W = 720, H = 230, padX = 34, padTop = 26, padBottom = 28;
-    const innerW = W - padX * 2;
+    const W = 760, H = 280, padL = 50, padR = 16, padTop = 18, padBottom = 34;
+    const innerW = W - padL - padR;
     const innerH = H - padTop - padBottom;
-    const totals = dates.map((d) => [...byDate.get(d).values()].reduce((a, b) => a + b, 0));
-    const maxTotal = Math.max(1, ...totals);
+    const allValues = seriesData.flat();
+    const maxVal = Math.max(1, ...allValues);
     const slot = innerW / dates.length;
-    const barW = Math.min(46, slot * 0.58);
+    const xAt = (i) => padL + slot * (i + 0.5);
+    const yAt = (v) => padTop + innerH * (1 - v / maxVal);
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => maxVal * f);
 
+    // horizontal gridlines + y labels
+    for (const t of ticks) {
+      const y = yAt(t);
+      svg.appendChild(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: '#232b3d', 'stroke-width': 1, opacity: t === 0 ? 0.9 : 0.55 }));
+      svg.appendChild(svgEl('text', { x: padL - 8, y: y + 3, 'text-anchor': 'end', fill: '#8b93a7', 'font-size': 10 }, fmtTokens(t)));
+    }
+
+    // x labels + baseline
     for (let i = 0; i < dates.length; i++) {
-      const d = dates[i];
-      const x = padX + slot * i + (slot - barW) / 2;
-      let cursorY = padTop + innerH;
+      svg.appendChild(svgEl('text', { x: xAt(i), y: H - 10, 'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 9 }, dates[i].slice(5)));
+    }
 
-      const parts = [...byDate.get(d).entries()];
-      for (const [model, val] of parts) {
-        const h = (val / maxTotal) * innerH;
-        cursorY -= h;
-        svg.appendChild(svgEl('rect', {
-          x: String(x), y: String(cursorY), width: String(barW), height: String(Math.max(h, 0)),
-          fill: colorFor(model, indexMap), rx: 2,
-        }));
+    // series, 'other' last so top models draw on top
+    const order = seriesMeta.map((s, i) => i);
+    order.sort((a, b) => (seriesMeta[a].key === '__other__' ? 1 : 0) - (seriesMeta[b].key === '__other__' ? 1 : 0));
+
+    for (const idx of order) {
+      const s = seriesMeta[idx];
+      const data = seriesData[idx];
+      const pts = data.map((v, i) => [xAt(i), yAt(v)]);
+      const line = svgEl('polyline', {
+        points: pts.map((p) => p[0].toFixed(2) + ',' + p[1].toFixed(2)).join(' '),
+        fill: 'none',
+        stroke: s.color,
+        'stroke-width': 2.2,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+      });
+      svg.appendChild(line);
+      for (const p of pts) {
+        svg.appendChild(svgEl('circle', { cx: p[0].toFixed(2), cy: p[1].toFixed(2), r: 2.6, fill: s.color, stroke: '#171e2e', 'stroke-width': 1.2 }));
       }
-
-      const total = totals[i];
-      const topY = cursorY;
-      svg.appendChild(svgEl('text', {
-        x: String(x + barW / 2), y: String(Math.max(topY - 5, 10)),
-        'text-anchor': 'middle', fill: '#e6e9f0', 'font-size': 10,
-      }, fmtTokens(total)));
-
-      svg.appendChild(svgEl('text', {
-        x: String(x + barW / 2), y: String(H - 8),
-        'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 10,
-      }, d.slice(5)));
     }
   }
 
@@ -379,16 +604,17 @@ HTML_PAGE = """<!DOCTYPE html>
     body.textContent = '';
     for (const s of sessions || []) {
       const tr = el('tr');
+      if (s.active) tr.className = 'active-row';
       tr.appendChild(el('td', null, s.id || ''));
-      tr.appendChild(el('td', null, s.source || ''));
+      tr.appendChild(el('td', 'muted', s.source || ''));
       tr.appendChild(el('td', 'name', s.model || ''));
       tr.appendChild(el('td', 'name', s.display_name || ''));
       tr.appendChild(el('td', 'num', fmtTokens(s.input_tokens)));
       tr.appendChild(el('td', 'num', fmtTokens(s.output_tokens)));
       tr.appendChild(el('td', 'num', fmtTokens(s.total_tokens)));
       tr.appendChild(el('td', 'num', fmtCost(s.estimated_cost_usd)));
-      tr.appendChild(el('td', null, s.started_at_iso || ''));
-      tr.appendChild(el('td', null, s.ended_at_iso || '—'));
+      tr.appendChild(el('td', 'rel', relTime(s.started_at_iso)));
+      tr.appendChild(el('td', 'rel', s.active ? '—' : relTime(s.ended_at_iso)));
       const tdActive = el('td', null, '');
       if (s.active) tdActive.className = 'active-mark';
       tdActive.textContent = s.active ? '● live' : '';
@@ -415,18 +641,40 @@ HTML_PAGE = """<!DOCTYPE html>
     $('degradedBanner').style.display = 'none';
   }
 
+  function renderFresh(payload) {
+    const badge = $('liveBadge');
+    const parsed = payload.generated_at ? new Date(String(payload.generated_at).replace(' ', 'T')) : null;
+    const fresh = parsed && !isNaN(parsed.getTime()) && (Date.now() - parsed.getTime()) < 10000;
+    badge.textContent = fresh ? '● LIVE' : '● STALE';
+    badge.classList.toggle('fresh', !!fresh);
+    badge.classList.toggle('stale', !fresh);
+  }
+
   function render(payload) {
     hideBanners();
+    renderFresh(payload);
     $('generatedAt').textContent = payload.generated_at ? 'Updated ' + payload.generated_at : '';
     if (payload.degraded) {
       const banner = $('degradedBanner');
       banner.textContent = 'Showing last good data — the usage database could not be read just now.';
       banner.style.display = 'block';
     }
-    renderSummary(payload.summary || {});
-    const indexMap = modelIndexMap(payload.models || []);
-    renderModels(payload.models || [], indexMap);
-    renderTrend(payload.trend || [], payload.models || []);
+    const summary = payload.summary || {};
+    const models = payload.models || [];
+    const trend = payload.trend || [];
+    renderSummary(summary);
+    const indexMap = modelIndexMap(models);
+    const dates = last14Days();
+    const byDateModel = new Map();
+    for (const r of trend) {
+      if (!r || !r.date || !r.model) continue;
+      if (!byDateModel.has(r.date)) byDateModel.set(r.date, new Map());
+      const mm = byDateModel.get(r.date);
+      mm.set(r.model, (mm.get(r.model) || 0) + (Number(r.total_tokens) || 0));
+    }
+    const totalAll = models.reduce((sum, m) => sum + (Number(m.total_tokens) || 0), 0);
+    renderModels(models, indexMap, dates, byDateModel, totalAll);
+    renderTrend(trend, models);
     renderSessions(payload.sessions || []);
   }
 

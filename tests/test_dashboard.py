@@ -60,6 +60,16 @@ class TestDashboardIndex(ServerHarness):
         self.assertNotIn("{{", html)
         self.assertNotIn("%s", html)
 
+    def test_index_contains_linechart_scaffolding(self):
+        _, body, _ = self.get_raw("/")
+        html = body.decode("utf-8")
+        self.assertIn('id="linechart"', html)
+        self.assertIn("legend", html.lower())
+        self.assertIn('id="liveDelta"', html)
+        self.assertIn("sparkline", html)
+        self.assertNotIn("{{", html)
+        self.assertNotIn("%s", html)
+
 
 class TestDashboardAPI(ServerHarness):
     def test_stats_returns_200_with_expected_keys(self):
