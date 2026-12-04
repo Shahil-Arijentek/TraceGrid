@@ -46,3 +46,17 @@ is burning, updating as agents run.
 - Exact SQL for aggregates (guideline: prefer `session_model_usage` for per-model truth,
   `sessions` for session rows/timestamps; document any divergence).
 - Chart rendering details (inline SVG bars is enough; no animation required).
+
+## Addendum (2026-12-04, user steering): UI upgrade — live line chart
+User feedback after first build: replace the bar ("box") trend chart with a line chart, emphasize
+live tracking, improve overall clarity. Decisions:
+- Trend becomes a multi-series SVG line chart: one polyline per model (top 5 by total tokens,
+  remainder aggregated as "other"), x = last 14 days including today, points dotted, color legend,
+  light gridlines, y-axis labels in K/M. Today's partial bucket updates every poll — visible live
+  movement.
+- Summary cards gain a live delta: "+N tokens since last refresh" (computed client-side between
+  polls), plus a pulsing live badge when data is fresh; degraded state keeps its banner.
+- Per-model table gains an inline 14-day sparkline per model and a share-of-total bar.
+- Sessions table highlights active rows and shows relative times ("3m ago").
+- Constraints unchanged: stdlib-only, no CDN, textContent/DOM-only rendering, /api/stats payload
+  shape unchanged (models/trend already carry everything needed).

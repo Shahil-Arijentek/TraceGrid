@@ -82,3 +82,19 @@ Schema the queries rely on (verified live):
 - [ ] **Step 2: Verify end-to-end against the real DB** — start `python3 dashboard.py --port 8790` in background, `curl -sf http://127.0.0.1:8790/api/stats | python3 -m json.tool | head -40` shows real models (glm-5.3 etc.), `curl -sf http://127.0.0.1:8790/ | head -5` returns HTML; stop server. Include outputs in report.
 - [ ] **Step 3: Run full test suite once more** → PASS.
 - [ ] **Step 4: Commit** `git add -A && git commit -m "docs: dashboard readme and e2e verification"`
+
+### Task 4: UI upgrade — live line chart + clarity pass (user steering 2026-12-04)
+
+**Files:**
+- Modify: `dashboard.py` (embedded HTML/CSS/JS only — no Python handler/query changes)
+- Modify: `tests/test_dashboard.py` (add HTML-scaffolding assertions)
+
+**Interfaces:**
+- Consumes: unchanged `/api/stats` payload (summary, models, trend, sessions, generated_at, degraded).
+- Produces: same endpoints, same payload; new client-side rendering only.
+
+- [ ] **Step 1: Write failing test** — HTML at `/` contains line-chart scaffolding (`id="linechart"`), legend container, live-delta element (`id="liveDelta"`), and per-model sparkline class; no `{{`/`%s` placeholders still holds.
+- [ ] **Step 2: Run** `python3 -m unittest discover -s tests -v` → new test FAILS.
+- [ ] **Step 3: Implement** per spec addendum: SVG multi-line trend (top-5 models + "other", 14 days incl. today, dots, legend, gridlines, K/M y-labels); summary-card live deltas between polls + fresh-data badge; per-model sparkline + share bar; sessions table active-row highlight + relative times; overall typography/spacing polish. All dynamic strings still via textContent/DOM; no external assets.
+- [ ] **Step 4: Run full suite** → PASS (28+).
+- [ ] **Step 5: Commit** `git add -A && git commit -m "feat: line-chart trend with live deltas and clarity pass"`
