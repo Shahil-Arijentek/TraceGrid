@@ -9,6 +9,7 @@ import os
 import sqlite3
 import time
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 BUSY_TIMEOUT_MS = 2000
@@ -61,6 +62,7 @@ class UsageDB:
                 if attempt == MAX_ATTEMPTS - 1:
                     raise
                 time.sleep(BACKOFF_SECONDS[attempt])
+        raise RuntimeError("unreachable: retry loop exhausted")
 
     # -- public read methods -------------------------------------------------
 
@@ -187,7 +189,7 @@ class UsageDB:
 
         return self._read(query)
 
-    def calendar(self, months=6):
+    def calendar(self, months=6) -> List[Dict[str, Any]]:
         """Per-model, per-local-date token totals for the last `months` months."""
         cutoff = time.time() - months * 30.4375 * 86400.0
 
@@ -211,7 +213,7 @@ class UsageDB:
 
         return self._read(query)
 
-    def day(self, date_iso):
+    def day(self, date_iso) -> Dict[str, Any]:
         """Models + sessions filtered to one local date ('YYYY-MM-DD')."""
         try:
             parsed = datetime.strptime(date_iso, "%Y-%m-%d")

@@ -274,3 +274,42 @@ class TestDashboardIndexNewScaffolds(ServerHarness):
         _, body, _ = self.get_raw("/")
         html = body.decode("utf-8")
         self.assertIn('id="calendar"', html)
+
+
+class TestDegradedMarkers(ServerHarness):
+    def test_calendar_degraded_response_carries_marker(self):
+        status, data, _ = self.get_json("/api/calendar")
+        self.assertEqual(status, 200)
+        self.assertIn("calendar", data)
+        fake = MagicMock()
+        fake.calendar.side_effect = sqlite3.OperationalError("locked")
+        with mock.patch.object(dashboard, "UsageDB", return_value=fake):
+            status2, data2, _ = self.get_json("/api/calendar")
+        self.assertEqual(status2, 200)
+        self.assertTrue(data2["degraded"])
+        self.assertIsInstance(data2["calendar"], list)
+
+    def test_day_degraded_response_carries_marker_and_keeps_same_date(self):
+        from datetime import datetime
+        today = datetime.now().date().isoformat()
+        status, data, _ = self.get_json(f"/api/day/{today}")
+        self.assertEqual(status, 200)
+        good_sessions = data["sessions"]
+        fake = MagicMock()
+        fake.day.side_effect = sqlite3.OperationalError("locked")
+        with mock.patch.object(dashboard, "UsageDB", return_value=fake):
+            status2, data2, _ = self.get_json(f"/api/day/{today}")
+        self.assertEqual(status2, 200)
+        self.assertTrue(data2["degraded"])
+        self.assertEqual(data2["sessions"], good_sessions)
+        self.assertEqual(data2["models"], data["models"])
+
+    def test_day_degraded_preserves_other_dates_503_when_no_last_good(self):
+        from datetime import datetime
+        today = datetime.now().date().isoformat()
+        fake = MagicMock()
+        fake.day.side_effect = sqlite3.OperationalError("locked")
+        with mock.patch.object(dashboard, "UsageDB", return_value=fake):
+            status, data, _ = self.get_json(f"/api/day/{today}")
+        self.assertEqual(status, 503)
+        self.assertIn("error", data)
