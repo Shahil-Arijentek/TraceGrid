@@ -486,13 +486,7 @@ HTML_PAGE = """<!DOCTYPE html>
     return svg;
   }
 
-  function renderTrend(rows, models) {
-    const svg = $('trendSvg');
-    const legend = $('trendLegend');
-    svg.textContent = '';
-    legend.textContent = '';
-
-    const dates = last14Days();
+  function buildByDateModel(rows) {
     const byDateModel = new Map();
     for (const r of rows || []) {
       if (!r || !r.date || !r.model) continue;
@@ -500,6 +494,17 @@ HTML_PAGE = """<!DOCTYPE html>
       const mm = byDateModel.get(r.date);
       mm.set(r.model, (mm.get(r.model) || 0) + (Number(r.total_tokens) || 0));
     }
+    return byDateModel;
+  }
+
+  function renderTrend(rows, models, byDateModel) {
+    const svg = $('trendSvg');
+    const legend = $('trendLegend');
+    svg.textContent = '';
+    legend.textContent = '';
+
+    const dates = last14Days();
+    byDateModel = byDateModel || buildByDateModel(rows);
 
     const indexMap = modelIndexMap(models);
 
@@ -576,9 +581,9 @@ HTML_PAGE = """<!DOCTYPE html>
       svg.appendChild(svgEl('text', { x: xAt(i), y: H - 10, 'text-anchor': 'middle', fill: '#8b93a7', 'font-size': 9 }, dates[i].slice(5)));
     }
 
-    // series, 'other' last so top models draw on top
+    // series, 'other' drawn FIRST so top models are painted on top (later siblings paint over earlier ones)
     const order = seriesMeta.map((s, i) => i);
-    order.sort((a, b) => (seriesMeta[a].key === '__other__' ? 1 : 0) - (seriesMeta[b].key === '__other__' ? 1 : 0));
+    order.sort((a, b) => (seriesMeta[a].key === '__other__' ? 0 : 1) - (seriesMeta[b].key === '__other__' ? 0 : 1));
 
     for (const idx of order) {
       const s = seriesMeta[idx];
@@ -644,7 +649,7 @@ HTML_PAGE = """<!DOCTYPE html>
   function renderFresh(payload) {
     const badge = $('liveBadge');
     const parsed = payload.generated_at ? new Date(String(payload.generated_at).replace(' ', 'T')) : null;
-    const fresh = parsed && !isNaN(parsed.getTime()) && (Date.now() - parsed.getTime()) < 10000;
+    const fresh = !payload.degraded && parsed && !isNaN(parsed.getTime()) && (Date.now() - parsed.getTime()) < 10000;
     badge.textContent = fresh ? '● LIVE' : '● STALE';
     badge.classList.toggle('fresh', !!fresh);
     badge.classList.toggle('stale', !fresh);
@@ -665,16 +670,10 @@ HTML_PAGE = """<!DOCTYPE html>
     renderSummary(summary);
     const indexMap = modelIndexMap(models);
     const dates = last14Days();
-    const byDateModel = new Map();
-    for (const r of trend) {
-      if (!r || !r.date || !r.model) continue;
-      if (!byDateModel.has(r.date)) byDateModel.set(r.date, new Map());
-      const mm = byDateModel.get(r.date);
-      mm.set(r.model, (mm.get(r.model) || 0) + (Number(r.total_tokens) || 0));
-    }
+    const byDateModel = buildByDateModel(trend);
     const totalAll = models.reduce((sum, m) => sum + (Number(m.total_tokens) || 0), 0);
     renderModels(models, indexMap, dates, byDateModel, totalAll);
-    renderTrend(trend, models);
+    renderTrend(trend, models, byDateModel);
     renderSessions(payload.sessions || []);
   }
 
