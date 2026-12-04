@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -196,6 +197,29 @@ class TestRecentSessions(TempDBTestCase):
         self.assertEqual(len(rows), 2)
 
 
+class TestURIEscaping(unittest.TestCase):
+    def test_path_with_question_and_hash_connects(self):
+        tmpdir = tempfile.mkdtemp(prefix="usage_db_uri_")
+        try:
+            # legal macOS filename containing ? and #
+            db_path = os.path.join(tmpdir, "dash?board#test.db")
+            build_fixture_db(db_path)
+
+            db = usage_db.UsageDB(db_path)
+            summary = db.summary()
+            self.assertEqual(summary["sessions"], 3)
+            self.assertEqual(summary["input_tokens"], 25101 + 0 + 1000)
+
+            rows = db.recent_sessions(limit=5)
+            self.assertEqual(len(rows), 3)
+
+            models = [r["model"] for r in db.per_model()]
+            self.assertIn("model-a", models)
+            self.assertIn("model-b", models)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 class TestTrend(TempDBTestCase):
     def test_trend_buckets_and_join(self):
         rows = self.db.trend(days=30)
@@ -207,9 +231,37 @@ class TestTrend(TempDBTestCase):
             self.assertGreaterEqual(r["total_tokens"], 0)
 
     def test_trend_excludes_old_days(self):
-        # fixture timestamps are ~1h ago, so a 30d window includes them
-        rows30 = self.db.trend(days=30)
-        self.assertTrue(len(rows30) > 0)
+        # insert a backdated session + its session_model_usage row,
+        # older than a short trend window but younger than the fixture's
+        backdated = time.time() - (31 * 86400.0)
+        old_tokens = 42_000
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("s_old", "cli", "Old Session", "model-a", backdated, backdated + 600,
+             int(old_tokens * 0.7), int(old_tokens * 0.3), 0, 0, 0, 0.01),
+        )
+        conn.execute(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("s_old", "model-a", 1, int(old_tokens * 0.7), int(old_tokens * 0.3),
+             0, 0, 0, 0.01, backdated, backdated + 600),
+        )
+        conn.commit()
+        conn.close()
+
+        short = self.db.trend(days=30)
+        short_dates = {r["date"] for r in short}
+        old_date = datetime.fromtimestamp(backdated).date().isoformat()
+        self.assertNotIn(old_date, short_dates)
+        short_tokens_for_old = sum(r["total_tokens"] for r in short
+                                   if r["model"] == "model-a" and r["date"] == old_date)
+        self.assertEqual(short_tokens_for_old, 0)
+
+        long_rows = self.db.trend(days=60)
+        old_totals = [r["total_tokens"] for r in long_rows
+                      if r["model"] == "model-a" and r["date"] == old_date]
+        self.assertEqual(len(old_totals), 1)
+        self.assertEqual(old_totals[0], int(old_tokens * 0.7) + int(old_tokens * 0.3))
 
 
 class TestReadOnly(TempDBTestCase):

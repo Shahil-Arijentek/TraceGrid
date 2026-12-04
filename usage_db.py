@@ -9,6 +9,7 @@ import os
 import sqlite3
 import time
 from datetime import datetime
+from urllib.parse import quote
 
 BUSY_TIMEOUT_MS = 2000
 MAX_ATTEMPTS = 3
@@ -44,7 +45,7 @@ class UsageDB:
         self.path = os.path.expanduser(path)
 
     def _connect(self):
-        conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{quote(self.path, safe='/')}?mode=ro", uri=True)
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         return conn
 
