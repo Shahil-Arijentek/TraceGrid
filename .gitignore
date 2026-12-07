@@ -8,3 +8,4 @@ node_modules/
 .npm-cache/
 next-env.d.ts
 AGENTS.md
+tsconfig.tsbuildinfo
