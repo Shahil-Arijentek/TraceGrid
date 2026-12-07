@@ -3,6 +3,7 @@
 
 import { usePoll } from '../lib/hooks';
 import { fmtTokens } from '../lib/format-client';
+import { TableCardSkeleton } from './Skeletons';
 import type { ObservabilityPayload } from '../lib/types';
 
 interface ObservabilityPanelProps {
@@ -12,6 +13,10 @@ interface ObservabilityPanelProps {
 export function ObservabilityPanel({ onInspect }: ObservabilityPanelProps) {
   const obsPoll = usePoll<ObservabilityPayload>('/api/observability', 15000);
   const data = obsPoll.data;
+
+  if (!data && !obsPoll.error) {
+    return <TableCardSkeleton titleWidth={165} rows={4} />;
+  }
 
   const tools = data?.top_tools || [];
   const alerts = data?.alerts || [];

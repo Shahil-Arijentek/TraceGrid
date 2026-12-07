@@ -13,6 +13,13 @@ import { CalendarHeatmap } from './CalendarHeatmap';
 import { ObservabilityPanel } from './ObservabilityPanel';
 import { OrchestrationFlow } from './OrchestrationFlow';
 import { SessionDrawer } from './SessionDrawer';
+import {
+  SummaryCardsSkeleton,
+  TrendChartSkeleton,
+  OrchestrationFlowSkeleton,
+  AntigravityCardSkeleton,
+  TableCardSkeleton,
+} from './Skeletons';
 import { usePoll } from '../lib/hooks';
 import type { StatsPayload, AntigravityPayload, CalendarPayload, SessionRow, ModelRow } from '../lib/types';
 
@@ -56,6 +63,8 @@ export default function Dashboard() {
 
   const stats = statsPoll.data;
   const calRows = calPoll.data?.calendar || [];
+  const isInitialStatsLoading = !stats && !statsPoll.error;
+  const isInitialAgyLoading = !agyPoll.data && !agyPoll.error;
 
   // Global search filter (port of dashboard.py:3419-3437): case-insensitive substring
   // across session id/model/source and model display_name/model.
@@ -137,36 +146,57 @@ export default function Dashboard() {
       >
         {(activeNav === 'overview' || activeNav === 'tokens') && (
           <>
-            <SummaryCards
-              summary={stats?.summary || null}
-              sessions={stats?.sessions || []}
-              trend={stats?.trend || []}
-              calRows={calRows}
-            />
-            <TrendChart
-              trend={stats?.trend || []}
-              models={stats?.models || []}
-              calendarRows={calRows}
-              trendRangeDays={trendRangeDays}
-              onRangeChange={setTrendRangeDays}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-            />
-            <AntigravityCard agyPoll={agyPoll} />
+            {isInitialStatsLoading ? (
+              <>
+                <SummaryCardsSkeleton />
+                <TrendChartSkeleton />
+              </>
+            ) : (
+              <>
+                <SummaryCards
+                  summary={stats?.summary || null}
+                  sessions={stats?.sessions || []}
+                  trend={stats?.trend || []}
+                  calRows={calRows}
+                />
+                <TrendChart
+                  trend={stats?.trend || []}
+                  models={stats?.models || []}
+                  calendarRows={calRows}
+                  trendRangeDays={trendRangeDays}
+                  onRangeChange={setTrendRangeDays}
+                  selectedDate={selectedDate}
+                  onSelectDate={setSelectedDate}
+                />
+              </>
+            )}
+            {isInitialAgyLoading ? <AntigravityCardSkeleton /> : <AntigravityCard agyPoll={agyPoll} />}
           </>
         )}
         {(activeNav === 'overview' || activeNav === 'flow') && (
-          <OrchestrationFlow
-            sessions={filteredSessions}
-            models={stats?.models || []}
-            onInspect={setInspectorId}
-          />
+          isInitialStatsLoading ? (
+            <OrchestrationFlowSkeleton />
+          ) : (
+            <OrchestrationFlow
+              sessions={filteredSessions}
+              models={stats?.models || []}
+              onInspect={setInspectorId}
+            />
+          )
         )}
         {(activeNav === 'overview' || activeNav === 'models') && (
-          <ModelsTable models={filteredModels} trend={stats?.trend || []} />
+          isInitialStatsLoading ? (
+            <TableCardSkeleton titleWidth={90} rows={5} />
+          ) : (
+            <ModelsTable models={filteredModels} trend={stats?.trend || []} />
+          )
         )}
         {(activeNav === 'overview' || activeNav === 'sessions') && (
-          <SessionsTable sessions={filteredSessions} onInspect={setInspectorId} />
+          isInitialStatsLoading ? (
+            <TableCardSkeleton titleWidth={110} rows={6} />
+          ) : (
+            <SessionsTable sessions={filteredSessions} onInspect={setInspectorId} />
+          )
         )}
         {(activeNav === 'overview' || activeNav === 'models') && (
           <ObservabilityPanel onInspect={setInspectorId} />
