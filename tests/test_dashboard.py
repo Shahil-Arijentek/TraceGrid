@@ -275,6 +275,16 @@ class TestDashboardIndexNewScaffolds(ServerHarness):
         html = body.decode("utf-8")
         self.assertIn('id="calendar"', html)
 
+    def test_index_token_usage_and_shadcn_calendar_layout(self):
+        _, body, _ = self.get_raw("/")
+        html = body.decode("utf-8")
+        self.assertIn(">Token usage</h2>", html)
+        self.assertNotIn("14-day token trend", html)
+        self.assertNotIn("Usage calendar", html)
+        self.assertNotIn("last 6 months", html)
+        self.assertIn('class="token-usage-row"', html)
+        self.assertIn('id="calendar" class="chart-card scn-cal-card"', html)
+
 
 class TestDegradedMarkers(ServerHarness):
     def test_calendar_degraded_response_carries_marker(self):

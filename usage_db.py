@@ -5,7 +5,9 @@ Every public reading method opens a fresh read-only connection per call
 On sqlite3.OperationalError the call is retried up to 3 times with backoff
 (0.1 s / 0.3 s), then the error propagates.
 """
+import json
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime
@@ -39,6 +41,103 @@ def _iso(ts):
     if ts is None:
         return None
     return datetime.fromtimestamp(ts).isoformat(sep=" ", timespec="minutes")
+
+
+_OPTIONAL_SESSION_COLS = (
+    "parent_session_id", "title", "cwd", "git_branch",
+    "message_count", "tool_call_count", "api_call_count",
+    "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
+    "last_activity_at", "last_activity_description",
+    "rewind_count", "compression_ineffective_count", "end_reason", "tool_names",
+)
+_FILE_PATH_RE = re.compile(r'(?:/[A-Za-z0-9._-]+){2,}')
+
+
+def _table_exists(conn, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def _table_columns(conn, name: str) -> set:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({name})").fetchall()}
+
+
+def _session_health(item: Dict[str, Any]) -> str:
+    if (item.get("rewind_count") or 0) > 0 or (item.get("compression_ineffective_count") or 0) > 0:
+        return "retry"
+    calls = item.get("api_call_count") or 0
+    out_tok = item.get("output_tokens") or 0
+    if calls >= 15 and out_tok < calls * 80:
+        return "loop"
+    if calls >= 30:
+        return "heavy"
+    return "ok"
+
+
+def _query_sessions(conn, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    cols = _table_columns(conn, "sessions")
+    base = [
+        "id", "source", "model", "display_name",
+        "COALESCE(input_tokens, 0)", "COALESCE(output_tokens, 0)",
+        "COALESCE(estimated_cost_usd, 0)", "started_at", "ended_at",
+    ]
+    opt_present = [c for c in _OPTIONAL_SESSION_COLS if c in cols]
+    select_sql = ", ".join(base + opt_present)
+    sql = f"SELECT {select_sql} FROM sessions ORDER BY started_at DESC"
+    params: tuple = ()
+    if limit is not None:
+        sql += " LIMIT ?"
+        params = (limit,)
+    rows = conn.execute(sql, params).fetchall()
+    out = []
+    for row in rows:
+        id_, source, model, display_name, in_tok, out_tok, cost, started_at, ended_at = row[:9]
+        extra = dict(zip(opt_present, row[9:]))
+        cache_r = int(extra.get("cache_read_tokens") or 0)
+        denom = in_tok + cache_r
+        cache_hit = round((cache_r / denom) * 100, 1) if denom > 0 and cache_r > 0 else 0.0
+        dur_s = None
+        if started_at is not None:
+            end_ts = ended_at if ended_at is not None else time.time()
+            dur_s = max(0, int(end_ts - started_at))
+        item: Dict[str, Any] = {
+            "id": id_,
+            "source": source,
+            "model": model,
+            "display_name": display_name,
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "total_tokens": in_tok + out_tok,
+            "estimated_cost_usd": cost,
+            "started_at_iso": _iso(started_at),
+            "ended_at_iso": _iso(ended_at),
+            "started_at_ts": started_at,
+            "duration_sec": dur_s,
+            "active": ended_at is None,
+            "started_at": started_at,
+            "parent_session_id": extra.get("parent_session_id"),
+            "title": extra.get("title"),
+            "cwd": extra.get("cwd"),
+            "git_branch": extra.get("git_branch"),
+            "message_count": int(extra.get("message_count") or 0),
+            "tool_call_count": int(extra.get("tool_call_count") or 0),
+            "api_call_count": int(extra.get("api_call_count") or 0),
+            "cache_read_tokens": cache_r,
+            "cache_write_tokens": int(extra.get("cache_write_tokens") or 0),
+            "reasoning_tokens": int(extra.get("reasoning_tokens") or 0),
+            "cache_hit_pct": cache_hit,
+            "last_activity_at_iso": _iso(extra.get("last_activity_at")),
+            "last_activity_description": extra.get("last_activity_description"),
+            "rewind_count": int(extra.get("rewind_count") or 0),
+            "compression_ineffective_count": int(extra.get("compression_ineffective_count") or 0),
+            "end_reason": extra.get("end_reason"),
+            "tool_names": extra.get("tool_names"),
+        }
+        item["health"] = _session_health(item)
+        out.append(item)
+    return out
 
 
 class UsageDB:
@@ -158,34 +257,10 @@ class UsageDB:
 
     def recent_sessions(self, limit=50):
         def query(conn):
-            rows = conn.execute("""
-                SELECT
-                    id, source, model, display_name,
-                    COALESCE(input_tokens, 0),
-                    COALESCE(output_tokens, 0),
-                    COALESCE(estimated_cost_usd, 0),
-                    started_at, ended_at
-                FROM sessions
-                ORDER BY started_at DESC
-                LIMIT ?
-            """, (limit,)).fetchall()
-            out = []
-            for (id_, source, model, display_name, input_tokens, output_tokens,
-                 cost, started_at, ended_at) in rows:
-                out.append({
-                    "id": id_,
-                    "source": source,
-                    "model": model,
-                    "display_name": display_name,
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "total_tokens": input_tokens + output_tokens,
-                    "estimated_cost_usd": cost,
-                    "started_at_iso": _iso(started_at),
-                    "ended_at_iso": _iso(ended_at),
-                    "active": ended_at is None,
-                })
-            return out
+            rows = _query_sessions(conn, limit=limit)
+            for r in rows:
+                r.pop("started_at", None)
+            return rows
 
         return self._read(query)
 
@@ -224,33 +299,15 @@ class UsageDB:
         target_date = parsed.date()
 
         def query(conn):
-            sess_rows = conn.execute("""
-                SELECT id, source, model, display_name,
-                       COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
-                       COALESCE(estimated_cost_usd, 0), started_at, ended_at
-                FROM sessions
-                ORDER BY started_at DESC
-            """).fetchall()
+            all_sess = _query_sessions(conn)
             sessions = []
-            for (id_, source, model, display_name, input_tokens, output_tokens,
-                 cost, started_at, ended_at) in sess_rows:
-                if started_at is None:
+            for s in all_sess:
+                ts = s.pop("started_at", None)
+                if ts is None:
                     continue
-                if datetime.fromtimestamp(started_at).date() != target_date:
+                if datetime.fromtimestamp(ts).date() != target_date:
                     continue
-                sessions.append({
-                    "id": id_,
-                    "source": source,
-                    "model": model,
-                    "display_name": display_name,
-                    "input_tokens": input_tokens,
-                    "output_tokens": output_tokens,
-                    "total_tokens": input_tokens + output_tokens,
-                    "estimated_cost_usd": cost,
-                    "started_at_iso": _iso(started_at),
-                    "ended_at_iso": _iso(ended_at),
-                    "active": ended_at is None,
-                })
+                sessions.append(s)
 
             mu_rows = conn.execute("""
                 SELECT s.started_at, m.model, m.session_id,
@@ -305,5 +362,134 @@ class UsageDB:
                 })
             models.sort(key=lambda r: r["total_tokens"], reverse=True)
             return {"models": models, "sessions": sessions}
+
+        return self._read(query)
+
+    def observability(self, days=14) -> Dict[str, Any]:
+        """Agent observability: top tools, hotspot files, health alerts, cache & context stats."""
+        cutoff = time.time() - days * 86400.0
+
+        def query(conn):
+            sessions = _query_sessions(conn, limit=300)
+            recent = [s for s in sessions if (s.get("started_at") or 0) >= cutoff]
+            for s in recent:
+                s.pop("started_at", None)
+
+            alerts = [
+                {
+                    "id": s["id"],
+                    "model": s["model"],
+                    "source": s["source"],
+                    "health": s["health"],
+                    "api_call_count": s["api_call_count"],
+                    "tool_call_count": s["tool_call_count"],
+                    "rewind_count": s["rewind_count"],
+                    "compression_ineffective_count": s["compression_ineffective_count"],
+                    "total_tokens": s["total_tokens"],
+                }
+                for s in recent if s.get("health") != "ok"
+            ][:10]
+
+            tool_counts: Dict[str, int] = {}
+            file_counts: Dict[str, int] = {}
+
+            if _table_exists(conn, "messages"):
+                msg_cols = _table_columns(conn, "messages")
+                if "tool_name" in msg_cols and "timestamp" in msg_cols:
+                    for (tname,) in conn.execute(
+                        "SELECT tool_name FROM messages WHERE tool_name IS NOT NULL AND timestamp >= ?",
+                        (cutoff,),
+                    ).fetchall():
+                        tool_counts[tname] = tool_counts.get(tname, 0) + 1
+                if "tool_calls" in msg_cols and "timestamp" in msg_cols:
+                    for (tc_raw,) in conn.execute(
+                        "SELECT tool_calls FROM messages WHERE tool_calls IS NOT NULL AND timestamp >= ? ORDER BY id DESC LIMIT 1500",
+                        (cutoff,),
+                    ).fetchall():
+                        if not tc_raw:
+                            continue
+                        for match in _FILE_PATH_RE.findall(str(tc_raw)):
+                            if len(match) < 120 and not match.startswith("//"):
+                                file_counts[match] = file_counts.get(match, 0) + 1
+
+            top_tools = [
+                {"tool": k, "calls": v}
+                for k, v in sorted(tool_counts.items(), key=lambda x: x[1], reverse=True)[:12]
+            ]
+            hotspot_files = [
+                {"path": k, "touches": v}
+                for k, v in sorted(file_counts.items(), key=lambda x: x[1], reverse=True)[:10]
+            ]
+
+            tot_in = sum(s["input_tokens"] for s in recent)
+            tot_cr = sum(s["cache_read_tokens"] for s in recent)
+            tot_reason = sum(s["reasoning_tokens"] for s in recent)
+            tot_out = sum(s["output_tokens"] for s in recent)
+            cache_pct = round((tot_cr / (tot_in + tot_cr)) * 100, 1) if (tot_in + tot_cr) > 0 else 0.0
+
+            return {
+                "top_tools": top_tools,
+                "hotspot_files": hotspot_files,
+                "alerts": alerts,
+                "cache_hit_pct": cache_pct,
+                "reasoning_tokens": tot_reason,
+                "output_tokens": tot_out,
+            }
+
+        return self._read(query)
+
+    def session_detail(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Detailed trace for one session: metadata, child subagents, and turn-by-turn messages."""
+        def query(conn):
+            all_sess = _query_sessions(conn)
+            target = None
+            children = []
+            for s in all_sess:
+                s.pop("started_at", None)
+                if s["id"] == session_id:
+                    target = s
+                elif s.get("parent_session_id") == session_id:
+                    children.append(s)
+            if target is None:
+                return None
+
+            turns = []
+            if _table_exists(conn, "messages"):
+                msg_cols = _table_columns(conn, "messages")
+                want = [c for c in ("id", "role", "timestamp", "token_count", "tool_name", "tool_calls", "finish_reason", "compacted", "reasoning", "content") if c in msg_cols]
+                if want:
+                    sql = f"SELECT {', '.join(want)} FROM messages WHERE session_id = ? ORDER BY id ASC LIMIT 150"
+                    for row in conn.execute(sql, (session_id,)).fetchall():
+                        m = dict(zip(want, row))
+                        tools_invoked = []
+                        if m.get("tool_calls"):
+                            try:
+                                parsed = json.loads(m["tool_calls"])
+                                if isinstance(parsed, list):
+                                    for tc in parsed:
+                                        fn = (tc.get("function") or {}).get("name") or tc.get("name")
+                                        if fn:
+                                            tools_invoked.append(fn)
+                            except (ValueError, TypeError, AttributeError):
+                                pass
+                        content_str = str(m.get("content") or "").strip()
+                        turns.append({
+                            "id": m.get("id"),
+                            "role": m.get("role") or "unknown",
+                            "timestamp_iso": _iso(m.get("timestamp")),
+                            "token_count": int(m.get("token_count") or 0),
+                            "tool_name": m.get("tool_name"),
+                            "tools": tools_invoked,
+                            "finish_reason": m.get("finish_reason"),
+                            "compacted": bool(m.get("compacted")),
+                            "has_reasoning": bool(m.get("reasoning")),
+                            "preview": content_str[:160] + ("…" if len(content_str) > 160 else ""),
+                        })
+
+            return {
+                "session": target,
+                "children": children,
+                "turns": turns,
+            }
 
         return self._read(query)
