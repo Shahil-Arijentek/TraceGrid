@@ -3,3 +3,8 @@ __pycache__/
 .DS_Store
 .superpowers/
 .worktrees/
+node_modules/
+.next/
+.npm-cache/
+next-env.d.ts
+AGENTS.md
