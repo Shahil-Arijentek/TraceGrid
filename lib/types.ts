@@ -68,9 +68,24 @@ export interface SessionRow {
   health: string;
 }
 
+export interface StatsPayload {
+  summary: Summary;
+  models: ModelRow[];
+  trend: TrendRow[];
+  sessions: SessionRow[];
+  generated_at: string;
+  degraded?: boolean;
+}
+
 export interface DayPayload {
   models: ModelRow[];
   sessions: SessionRow[];
+  degraded?: boolean;
+}
+
+export interface CalendarPayload {
+  calendar: TrendRow[];
+  degraded?: boolean;
 }
 
 export interface ObservabilityAlert {
