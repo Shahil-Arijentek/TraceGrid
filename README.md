@@ -4,8 +4,9 @@ A live, read-only local web dashboard for the Hermes agent's token usage.
 It shows every model in use, how many tokens each is burning, and a recent
 per-model trend — refreshing automatically.
 
-Single user, localhost only, zero dependencies beyond the Python 3 standard
-library. No npm, no CDN, no external services.
+Single user, localhost only. Next.js 16 (App Router) with React 19 client
+components; Node's built-in `node:sqlite` module for read-only DB access.
+No native dependencies, no external services.
 
 ## What it shows
 
@@ -15,37 +16,36 @@ library. No npm, no CDN, no external services.
   tokens, estimated cost, last-seen timestamp. Cache read/write and
   reasoning tokens are included in the JSON API response but are not
   rendered as table columns.
-- **14-day trend** — stacked daily token bars per model (local-time days).
+- **14-day trend** — stacked daily token bars per model (local-time days),
+  with hover tooltips and click-to-select-day.
+- **Calendar heatmap** — 12-month month-grid with per-day usage dots,
+  range selection, and locale support (en-US, ar-SA, he-IL).
+- **Tool & file observability** — top tools bar chart, health alerts,
+  hotspot files, 14d cache hit + reasoning tokens.
+- **Session inspector drawer** — session meta, context growth sparkline,
+  spawned subagents, turn-by-turn trace with role/tool chips.
 - **Recent sessions** — last 50 sessions with tokens, cost, start/end, and a
   live "● live" marker for sessions that are still open.
 
 ## Run it
 
 ```sh
-python3 dashboard.py
+npm install
+npm run dev
 ```
 
 Then open http://127.0.0.1:8787/ in a browser.
 
-### Flags
+### Environment variables
 
-| Flag     | Default              | Meaning                                  |
-|----------|----------------------|------------------------------------------|
-| `--port` | `8787`               | Port to serve on (127.0.0.1 only)        |
-| `--db`   | `~/.hermes/state.db` | Path to the Hermes state database        |
+| Variable   | Default              | Meaning                                  |
+|------------|----------------------|------------------------------------------|
+| `USAGE_DB` | `~/.hermes/state.db` | Path to the Hermes state database        |
 
 Examples:
 
 ```sh
-python3 dashboard.py --port 8790
-python3 dashboard.py --db /path/to/state.db --port 9000
-```
-
-The server prints the data source and bind address on startup:
-
-```
-Serving Hermes token usage dashboard at http://127.0.0.1:8787/
-Data source: /Users/shahil/.hermes/state.db (read-only)
+USAGE_DB=/path/to/state.db npm run dev
 ```
 
 ## Data source
@@ -75,36 +75,33 @@ default), specifically two tables:
 The dashboard never writes to the database. Every read opens a fresh
 connection with `file:<path>?mode=ro` (SQL `mode=ro`) and a 2-second busy
 timeout. Hermes may be writing to the DB concurrently; the dashboard must
-never block or lock it. On `sqlite3.OperationalError` (locked/busy), the
-query is retried up to 3 times with short backoff, then the server falls
-back to the last good payload (flagged `degraded: true`) or, if no payload
-has ever succeeded, returns 503.
+never block or lock it. On locked/busy errors, the query is retried up to
+3 times with short backoff, then the server falls back to the last good
+payload (flagged `degraded: true`) or, if no payload has ever succeeded,
+returns 503.
 
-`GET /` and `GET /api/stats` are the only routes. Anything else (POST,
-PUT, DELETE, …) returns 404/405; the dashboard is GET-only.
+All `/api/*` routes are GET-only. Anything else (POST, PUT, DELETE, …)
+returns 405 with `{"error":"method not allowed"}` and an `Allow: GET`
+header.
 
 ## Refresh behavior
 
 The page auto-refreshes every 5 seconds: it re-fetches `/api/stats` and
-re-renders. The header shows the last-updated timestamp (`Updated <generated_at>`). If a subsequent
+re-renders. The header shows the last-updated timestamp. If a subsequent
 fetch fails, the error banner is shown; if the server returns a degraded
 payload (stale data with `degraded: true`), a warning banner is shown and
 the last good numbers remain visible.
 
 ## API
 
-`GET /api/stats` returns a single JSON object:
-
-```json
-{
-  "summary":   { "total_tokens": 14114457, "input_tokens": 13179109, "output_tokens": 935348, "cache_read_tokens": 41756576, "cache_write_tokens": 0, "sessions": 39, "active_sessions": 10, "estimated_cost_usd": 0.0 },
-  "models":    [ /* per-model rows, sorted by total_tokens desc */ ],
-  "trend":     [ /* {"date": "YYYY-MM-DD", "model": "...", "total_tokens": N} */ ],
-  "sessions":  [ /* recent sessions, newest first */ ],
-  "generated_at": "2026-12-03 20:37:41",
-  "degraded":  false
-}
-```
+| Route | Response |
+|-------|----------|
+| `GET /api/stats` | `{summary, models, trend, sessions, generated_at, degraded}` |
+| `GET /api/calendar` | `{calendar, degraded}` — 6 months of per-day-per-model token sums |
+| `GET /api/day/<date>` | `{models, sessions, degraded}` — strict `YYYY-MM-DD`, 404 on invalid date |
+| `GET /api/observability` | top tools, hotspot files, alerts, cache hit %, reasoning tokens — **no degraded fallback** (503 on error) |
+| `GET /api/session/<id>` | `{session, children, turns}` or 404 `session not found: <id>` |
+| `GET /api/antigravity` | quota groups from `agy usage --json`; `?refresh=1` bypasses the 60s cache; stale branch on fetch failure |
 
 ### Timestamps and timezones
 
@@ -113,12 +110,11 @@ are rendered in the server's local timezone.
 
 ### Trend bucketing
 
-The 14-day trend is bucketed by local calendar day in Python
-(`datetime.fromtimestamp(started_at).date()`), not via SQL `date()`.
-SQLite's `date()` on a `REAL` unixepoch value returns NULL without an
-explicit `unixepoch` modifier, so Python-side bucketing is used to get
-correct local-time days. Each bucket is one `(date, model)` pair; the
-frontend stacks them per day.
+The trend is bucketed by local calendar day (JS `Date` local getters), not
+via SQL `date()`. SQLite's `date()` on a `REAL` unixepoch value returns
+NULL without an explicit `unixepoch` modifier, so the bucketing happens
+in application code. Each bucket is one `(date, model)` pair; the frontend
+stacks them per day.
 
 ## Troubleshooting
 
@@ -130,7 +126,7 @@ frontend stacks them per day.
 {"error": "database file not found: /Users/shahil/.hermes/state.db"}
 ```
 
-Check the `--db` path and that the file exists. The `/` page will show the
+Check the `USAGE_DB` path and that the file exists. The `/` page will show the
 error banner with the same message.
 
 ### Locked / busy database
@@ -157,19 +153,19 @@ Never a crash.
 Any other SQL/OS error that survives retries behaves like the locked-DB
 path: degraded 200 if a last-good payload exists, otherwise 503.
 
-Note: a `FileNotFoundError` from the read path (e.g. the database file is
-deleted between the `isfile` pre-check and the actual query) still
-returns **503** even if a last-good payload exists — it is never degraded.
+Note: a missing-file error from the read path still returns **503** even
+if a last-good payload exists — it is never degraded.
 
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests -v
+npm test
 ```
 
-27 tests cover the query layer (summary/per-model/trend/sessions,
-read-only enforcement, retry/backoff) and the HTTP server (routes, 503
-missing-DB path, degraded fallback, GET-only).
+73 tests cover the query layer (summary/per-model/trend/sessions,
+read-only enforcement, retry/backoff), HTTP routes (503 missing-DB path,
+degraded fallback, 404 invalid date, 405 method not allowed), agy quota
+fetch (60s TTL, stale branch, error folding), and client format helpers.
 
 ## Notes
 
@@ -181,6 +177,6 @@ missing-DB path, degraded fallback, GET-only).
   the shipped behavior:
   1. Summary totals come from the `sessions` table; per-model rows come
      from `session_model_usage`.
-  2. Trend days are bucketed in Python (local timezone) rather than SQL
-     `date()`, because SQLite's `date()` on unixepoch REAL returns NULL
-     without a modifier.
+  2. Trend days are bucketed in application code (local timezone) rather
+     than SQL `date()`, because SQLite's `date()` on unixepoch REAL
+     returns NULL without a modifier.
