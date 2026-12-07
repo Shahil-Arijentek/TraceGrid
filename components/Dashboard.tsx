@@ -2,7 +2,7 @@
 // Main dashboard component — composes Shell + all data panels.
 // Port of dashboard.py load() (2940-2955) and render() (3383-3390).
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Shell } from './Shell';
 import { SummaryCards } from './SummaryCards';
 import { ModelsTable } from './ModelsTable';
@@ -14,6 +14,7 @@ import { ObservabilityPanel } from './ObservabilityPanel';
 import { OrchestrationFlow } from './OrchestrationFlow';
 import { SessionDrawer } from './SessionDrawer';
 import {
+  LoadingBanner,
   SummaryCardsSkeleton,
   TrendChartSkeleton,
   OrchestrationFlowSkeleton,
@@ -56,6 +57,12 @@ export default function Dashboard() {
   const [rangeEnd, setRangeEnd] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [minBootDone, setMinBootDone] = useState(false);
+
+  useEffect(() => {
+    const id = setTimeout(() => setMinBootDone(true), 450);
+    return () => clearTimeout(id);
+  }, []);
 
   const statsPoll = usePoll<StatsPayload>('/api/stats', 5000);
   const agyPoll = usePoll<AntigravityPayload>('/api/antigravity?refresh=1', 30000);
@@ -63,8 +70,8 @@ export default function Dashboard() {
 
   const stats = statsPoll.data;
   const calRows = calPoll.data?.calendar || [];
-  const isInitialStatsLoading = !stats && !statsPoll.error;
-  const isInitialAgyLoading = !agyPoll.data && !agyPoll.error;
+  const isInitialStatsLoading = !minBootDone || (!stats && !statsPoll.error);
+  const isInitialAgyLoading = !minBootDone || (!agyPoll.data && !agyPoll.error);
 
   // Global search filter (port of dashboard.py:3419-3437): case-insensitive substring
   // across session id/model/source and model display_name/model.
@@ -143,7 +150,9 @@ export default function Dashboard() {
           setRangeStart(null);
           setRangeEnd(null);
         }}
+        isLoading={isInitialStatsLoading}
       >
+        {isInitialStatsLoading && <LoadingBanner />}
         {(activeNav === 'overview' || activeNav === 'tokens') && (
           <>
             {isInitialStatsLoading ? (

@@ -3,6 +3,24 @@
 
 import React from 'react';
 
+export function LoadingBanner() {
+  return (
+    <div className="loader-banner" role="status" aria-live="polite">
+      <div className="loader-left">
+        <span className="loader-spinner" aria-hidden="true">
+          <span className="loader-spinner-ring" />
+          <span className="loader-spinner-core" />
+        </span>
+        <div>
+          <div className="loader-title">Syncing live agent telemetry…</div>
+          <div className="loader-sub">Reading sessions, token usage, and orchestration graph</div>
+        </div>
+      </div>
+      <span className="loader-pill">state.db · read-only</span>
+    </div>
+  );
+}
+
 export function Skeleton({
   width = '100%',
   height = '14px',

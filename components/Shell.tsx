@@ -27,6 +27,7 @@ interface ShellProps {
   calendarNode?: React.ReactNode;
   showReset?: boolean;
   onResetDate?: () => void;
+  isLoading?: boolean;
   children?: React.ReactNode;
 }
 
@@ -48,6 +49,7 @@ export function Shell({
   calendarNode,
   showReset,
   onResetDate,
+  isLoading,
   children,
 }: ShellProps) {
   const headerTitleRef = useRef<HTMLSpanElement>(null);
@@ -234,14 +236,23 @@ export function Shell({
 
           <div className="header-meta">
             <div className="live-status">
-              <span className={`live-badge ${isFresh ? 'fresh' : 'stale'}`}>
-                {isFresh ? '● LIVE' : '● STALE'}
-              </span>
-              <span>
-                {generatedAt
-                  ? 'updated ' + String(generatedAt).slice(11, 19) + ' · every 5s'
-                  : 'Loading…'}
-              </span>
+              {isLoading || (!generatedAt && !stats.error) ? (
+                <>
+                  <span className="loader-inline-spin" aria-hidden="true" />
+                  <span style={{ color: '#7dd3fc' }}>Syncing telemetry…</span>
+                </>
+              ) : (
+                <>
+                  <span className={`live-badge ${isFresh ? 'fresh' : 'stale'}`}>
+                    {isFresh ? '● LIVE' : '● STALE'}
+                  </span>
+                  <span>
+                    {generatedAt
+                      ? 'updated ' + String(generatedAt).slice(11, 19) + ' · every 5s'
+                      : 'Offline'}
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="range-pills" role="group" aria-label="Time range">
@@ -311,6 +322,12 @@ export function Shell({
             )}
           </div>
         </header>
+
+        {isLoading || (!generatedAt && !stats.error) ? (
+          <div className="top-loader-track" aria-hidden="true">
+            <div className="top-loader-bar" />
+          </div>
+        ) : null}
 
         {/* Degraded banner */}
         {stats.data?.degraded && (
