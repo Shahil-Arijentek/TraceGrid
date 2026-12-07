@@ -7,7 +7,7 @@ export interface PollResult<T> {
   data: T | null;
   error: string | null;
   degraded: boolean;
-  reload: () => void;
+  reload: (force?: boolean) => void;
 }
 
 export function usePoll<T>(url: string, ms: number): PollResult<T> {
@@ -15,9 +15,10 @@ export function usePoll<T>(url: string, ms: number): PollResult<T> {
   const [error, setError] = useState<string | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const poll = async () => {
+  const poll = async (force = false) => {
     try {
-      const res = await fetch(url);
+      const fetchUrl = force ? url + (url.includes('?') ? '&' : '?') + 'refresh=1' : url;
+      const res = await fetch(fetchUrl);
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload.error || `Request failed (${res.status})`);
@@ -32,7 +33,7 @@ export function usePoll<T>(url: string, ms: number): PollResult<T> {
 
   useEffect(() => {
     poll();
-    intervalRef.current = setInterval(poll, ms);
+    intervalRef.current = setInterval(() => poll(), ms);
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };

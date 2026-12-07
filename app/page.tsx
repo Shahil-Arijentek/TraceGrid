@@ -1,5 +1,5 @@
-'use client';
+import Dashboard from '../components/Dashboard';
 
 export default function Home() {
-  return <h1>Agent Fleet</h1>;
+  return <Dashboard />;
 }

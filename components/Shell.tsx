@@ -13,9 +13,13 @@ interface ShellProps {
   stats: ReturnType<typeof usePoll<StatsPayload>>;
   activeNav: NavTab;
   onNavChange: (tab: NavTab) => void;
+  inspectorId: string | null;
+  onInspect: (id: string) => void;
+  onCloseInspector: () => void;
+  children?: React.ReactNode;
 }
 
-export function Shell({ stats, activeNav, onNavChange }: ShellProps) {
+export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, onCloseInspector, children }: ShellProps) {
   const headerTitleRef = useRef<HTMLSpanElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -234,23 +238,7 @@ export function Shell({ stats, activeNav, onNavChange }: ShellProps) {
         {stats.error && <div className="error-banner">{stats.error}</div>}
 
         {/* Main content area */}
-        <main>
-          <div className="cards" data-section="overview tokens">
-            {/* Summary cards will be rendered by Task 6 */}
-          </div>
-
-          <div className="token-usage-row" data-section="overview tokens">
-            {/* Trend chart will be rendered by Task 7 */}
-          </div>
-
-          <div className="section-card" data-section="overview models">
-            {/* Models table will be rendered by Task 6 */}
-          </div>
-
-          <div className="section-card" data-section="overview sessions">
-            {/* Sessions table will be rendered by Task 6 */}
-          </div>
-        </main>
+        <main>{children}</main>
 
         <footer>Refreshes every 5 s · unified local agent telemetry &amp; quota</footer>
       </div>

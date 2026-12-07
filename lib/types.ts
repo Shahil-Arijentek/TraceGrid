@@ -127,3 +127,25 @@ export interface SessionDetail {
   children: SessionRow[];
   turns: Turn[];
 }
+
+export interface AntigravityBucket {
+  name: string;
+  window?: string;
+  description?: string;
+  remaining_fraction: number;
+  reset_time?: string;
+}
+
+export interface AntigravityGroup {
+  name: string;
+  description?: string;
+  buckets?: AntigravityBucket[];
+}
+
+export interface AntigravityPayload {
+  available: boolean;
+  groups?: AntigravityGroup[];
+  fetched_at?: string;
+  error?: string;
+  stale?: boolean;
+}
