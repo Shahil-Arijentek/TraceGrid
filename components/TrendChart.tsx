@@ -4,7 +4,7 @@
 import { useState, useMemo } from 'react';
 import { fmtTokens, colorFor, modelIndexMap } from '../lib/format-client';
 import { fmtDateKey, lastNDays, datesBetween } from '../lib/format-client';
-import { niceCeil, fmtAxisTokens } from './charts';
+import { niceCeil, fmtAxisTokens, monotonePath, areaPath } from './charts';
 import type { ModelRow, TrendRow } from '../lib/types';
 
 interface TrendChartProps {
@@ -27,6 +27,7 @@ export function TrendChart({
   onSelectDate,
 }: TrendChartProps) {
   const [hiddenModels, setHiddenModels] = useState<Set<string>>(new Set());
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [tooltip, setTooltip] = useState<{ date: string; total: number; rows: Array<{ name: string; val: number; color: string }> } | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
@@ -112,11 +113,9 @@ export function TrendChart({
     );
 
     const visibleIndices = seriesMeta.map((s, i) => (s.hidden ? -1 : i)).filter((i) => i >= 0);
-    const W = 760, H = 250, padL = 48, padR = 12, padTop = 24, padBottom = 28;
-    const innerW = W - padL - padR;
-    const innerH = H - padTop - padBottom;
     const dayTotals = dates.map((_, i) => visibleIndices.reduce((sum, idx) => sum + (seriesData[idx][i] || 0), 0));
-    const rawMax = Math.max(1, ...dayTotals);
+    const seriesMaxes = visibleIndices.flatMap((idx) => seriesData[idx]);
+    const rawMax = Math.max(1, ...seriesMaxes);
     const maxVal = niceCeil(rawMax, 3);
 
     return { dates, seriesData, seriesMeta, dayTotals, maxVal, activeEnd };
@@ -154,9 +153,12 @@ export function TrendChart({
     <div className="section-card" data-section="overview tokens">
       <div className="section-head">
         <div>
-          <h2 className="section-title">Token usage trend</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <h2 className="section-title">Token usage trend</h2>
+            <span className="live-badge fresh">● LIVE</span>
+          </div>
           <span className="section-sub">
-            {dates[0]} → {dates[dates.length - 1]} ({rangeNames[trendRangeDays] || `${trendRangeDays} days`})
+            {dates[0]} → {dates[dates.length - 1]} ({rangeNames[trendRangeDays] || `${trendRangeDays} days`}) · per-model live tracking
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -206,16 +208,20 @@ export function TrendChart({
             const i = Math.max(0, Math.min(dates.length - 1, rawIdx));
             const cx = xAt(i);
             const hlW = Math.max(barW + 6, Math.min(slot, barW + 10));
+            setHoverIdx(i);
             setTooltipPos({ x: cx, y: e.clientY - rect.top });
 
             const rows = seriesData
-              .map((arr, idx) => ({ name: seriesMeta[idx].label, val: arr[i] || 0, color: seriesMeta[idx].color }))
-              .filter((r) => r.val > 0)
+              .map((arr, idx) => ({ name: seriesMeta[idx].label, val: arr[i] || 0, color: seriesMeta[idx].color, hidden: seriesMeta[idx].hidden }))
+              .filter((r) => !r.hidden && r.val > 0)
               .sort((a, b) => b.val - a.val);
 
             setTooltip({ date: dates[i], total: dayTotals[i] || 0, rows });
           }}
-          onMouseLeave={() => setTooltip(null)}
+          onMouseLeave={() => {
+            setHoverIdx(null);
+            setTooltip(null);
+          }}
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const svgX = ((e.clientX - rect.left) / rect.width) * W;
@@ -247,20 +253,6 @@ export function TrendChart({
             );
           })}
 
-          {/* Selected date column highlight */}
-          {selIdx >= 0 && (
-            <rect
-              x={(xAt(selIdx) - Math.max(barW + 10, Math.min(slot - 2, barW + 14)) / 2).toFixed(2)}
-              y={padTop - 16}
-              width={Math.max(barW + 10, Math.min(slot - 2, barW + 14)).toFixed(2)}
-              height={(innerH + 16).toFixed(2)}
-              rx={6}
-              fill="rgba(148, 163, 184, 0.04)"
-              stroke="rgba(148, 163, 184, 0.25)"
-              strokeWidth={1}
-            />
-          )}
-
           {/* X labels */}
           {dates.map((d, i) => {
             const isSel = i === selIdx;
@@ -287,63 +279,70 @@ export function TrendChart({
             );
           })}
 
-          {/* Stacked bars */}
+          <defs>
+            {seriesMeta.map((s, idx) => (
+              <linearGradient key={s.key} id={`trend-grad-${idx}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={s.color} stopOpacity={0.32} />
+                <stop offset="100%" stopColor={s.color} stopOpacity={0.01} />
+              </linearGradient>
+            ))}
+          </defs>
+
+          {/* Smooth area + line curves per model */}
           {hasData && (
             <>
-              {dates.map((_, i) => {
-                let acc = 0;
-                const bx = xAt(i) - barW / 2;
-                const stackOrder = [...seriesMeta.map((_, idx) => idx)].sort((a, b) => {
-                  const aIsOther = seriesMeta[a].key === '__other__' ? 0 : 1;
-                  const bIsOther = seriesMeta[b].key === '__other__' ? 0 : 1;
-                  return aIsOther - bIsOther;
-                });
-                const nonZero = stackOrder.filter((idx) => !seriesMeta[idx].hidden && (seriesData[idx][i] || 0) > 0);
+              {hoverIdx !== null && (
+                <line
+                  x1={xAt(hoverIdx)}
+                  y1={padTop}
+                  x2={xAt(hoverIdx)}
+                  y2={padTop + innerH}
+                  stroke="rgba(148, 163, 184, 0.35)"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+              )}
 
-                return nonZero.map((idx, pos) => {
-                  const val = seriesData[idx][i] || 0;
-                  const yBottom = yAt(acc);
-                  const yTop = yAt(acc + val);
-                  const h = Math.max(1.5, yBottom - yTop);
-                  const isTop = pos === nonZero.length - 1;
-                  acc += val;
-                  return (
-                    <rect
-                      key={`${i}-${idx}`}
-                      x={bx.toFixed(2)}
-                      y={yTop.toFixed(2)}
-                      width={barW.toFixed(2)}
-                      height={h.toFixed(2)}
-                      rx={isTop ? 3 : 0}
-                      fill={seriesMeta[idx].color}
-                    />
-                  );
-                });
+              {seriesMeta.map((s, idx) => {
+                if (s.hidden) return null;
+                const pts: [number, number][] = dates.map((_, i) => [
+                  xAt(i),
+                  yAt(seriesData[idx][i] || 0),
+                ]);
+                const areaD = areaPath(pts, padTop + innerH);
+                const lineD = monotonePath(pts);
+                return (
+                  <g key={s.key}>
+                    {areaD && <path d={areaD} fill={`url(#trend-grad-${idx})`} />}
+                    {lineD && (
+                      <path
+                        d={lineD}
+                        fill="none"
+                        stroke={s.color}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    {pts.map(([px, py], i) => {
+                      const val = seriesData[idx][i] || 0;
+                      const isHovered = hoverIdx === i;
+                      if (val <= 0 && !isHovered) return null;
+                      return (
+                        <circle
+                          key={i}
+                          cx={px}
+                          cy={py}
+                          r={isHovered ? 4.5 : 2.5}
+                          fill={s.color}
+                          stroke="#0b0f17"
+                          strokeWidth={isHovered ? 2 : 1}
+                        />
+                      );
+                    })}
+                  </g>
+                );
               })}
-
-              {/* Value labels on top of bars */}
-              {dates.length <= 31 &&
-                dates.map((_, i) => {
-                  let acc = 0;
-                  for (const idx of seriesMeta.map((_, idx) => idx)) {
-                    if (!seriesMeta[idx].hidden) acc += seriesData[idx][i] || 0;
-                  }
-                  if (acc <= 0) return null;
-                  return (
-                    <text
-                      key={i}
-                      x={xAt(i).toFixed(2)}
-                      y={(yAt(acc) - 5).toFixed(2)}
-                      textAnchor="middle"
-                      fill={i === selIdx ? '#f1f5f9' : '#8b98b0'}
-                      fontSize={9}
-                      fontWeight={i === selIdx ? '650' : '500'}
-                      style={{ fontVariantNumeric: 'tabular-nums' }}
-                    >
-                      {fmtAxisTokens(acc)}
-                    </text>
-                  );
-                })}
             </>
           )}
 

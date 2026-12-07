@@ -19,10 +19,37 @@ interface ShellProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onExportCsv: () => void;
+  trendRangeDays: number;
+  onRangeChange: (days: number) => void;
+  calendarOpen: boolean;
+  onToggleCalendar: () => void;
+  calendarLabel: string;
+  calendarNode?: React.ReactNode;
+  showReset?: boolean;
+  onResetDate?: () => void;
   children?: React.ReactNode;
 }
 
-export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, onCloseInspector, searchQuery, onSearchChange, onExportCsv, children }: ShellProps) {
+export function Shell({
+  stats,
+  activeNav,
+  onNavChange,
+  inspectorId,
+  onInspect,
+  onCloseInspector,
+  searchQuery,
+  onSearchChange,
+  onExportCsv,
+  trendRangeDays,
+  onRangeChange,
+  calendarOpen,
+  onToggleCalendar,
+  calendarLabel,
+  calendarNode,
+  showReset,
+  onResetDate,
+  children,
+}: ShellProps) {
   const headerTitleRef = useRef<HTMLSpanElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -82,12 +109,13 @@ export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, o
     <div className="app-shell">
       {/* Sidebar */}
       <aside className="sidebar">
-        <div className="sidebar-brand">
+        <div>
+          <div className="sidebar-brand">
           <div className="brand-mark" style={{ background: '#1B1C20', borderColor: '#2D2F36', color: '#F4F4F5' }}>
             ⚡
           </div>
           <div className="brand-text">
-            <h1>Agent Fleet</h1>
+            <h1>TraceGrid</h1>
             <span className="brand-sub">Telemetry &amp; Flow</span>
           </div>
         </div>
@@ -142,7 +170,14 @@ export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, o
 
         <div className="sidebar-section-label">General</div>
         <div className="sidebar-nav">
-          <button type="button" className="nav-item">
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => {
+              const firstId = stats.data?.sessions?.[0]?.id;
+              if (firstId) onInspect(firstId);
+            }}
+          >
             <span>Open Inspector</span>
             <span className="nav-badge">⌘I</span>
           </button>
@@ -150,6 +185,7 @@ export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, o
             <span>Export CSV</span>
             <span className="nav-badge">↓</span>
           </button>
+        </div>
         </div>
 
         <div className="sidebar-status">
@@ -209,23 +245,70 @@ export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, o
             </div>
 
             <div className="range-pills" role="group" aria-label="Time range">
-              <button type="button" className="range-pill" data-days="7">
-                7D
-              </button>
-              <button type="button" className="range-pill is-active" data-days="14">
-                14D
-              </button>
-              <button type="button" className="range-pill" data-days="30">
-                1M
-              </button>
-              <button type="button" className="range-pill" data-days="180">
-                6M
-              </button>
+              {[
+                { days: 7, label: '7D' },
+                { days: 14, label: '14D' },
+                { days: 30, label: '1M' },
+                { days: 180, label: '6M' },
+              ].map(({ days, label }) => (
+                <button
+                  key={days}
+                  type="button"
+                  className={`range-pill ${trendRangeDays === days ? 'is-active' : ''}`}
+                  onClick={() => onRangeChange(days)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
-            <button type="button" className="scn-reset-btn" style={{ display: 'none' }}>
-              Reset
-            </button>
+            <div className="cal-popover-anchor">
+              <button
+                type="button"
+                className="cal-trigger-btn"
+                aria-expanded={calendarOpen}
+                onClick={onToggleCalendar}
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="18" height="18" x="3" y="4" rx="2" />
+                  <path d="M16 2v4" />
+                  <path d="M8 2v4" />
+                  <path d="M3 10h18" />
+                </svg>
+                <span>{calendarLabel}</span>
+                <svg
+                  className="cal-trigger-chevron"
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+              {calendarNode}
+            </div>
+
+            {showReset && (
+              <button type="button" className="scn-reset-btn" onClick={onResetDate}>
+                Reset
+              </button>
+            )}
           </div>
         </header>
 

@@ -129,7 +129,28 @@ export function CalendarHeatmap({
     : fmtShort(selectedDate || todayStr);
 
   return (
-    <div className="scn-cal-popover" dir={isRtl ? 'rtl' : 'ltr'}>
+    <div className="chart-card scn-cal-card is-open" dir={isRtl ? 'rtl' : 'ltr'}>
+      <div className="scn-cal-topbar">
+        <select
+          className="scn-cal-locale"
+          aria-label="Calendar language"
+          value={locale}
+          onChange={(e) => setLocale(e.target.value)}
+        >
+          <option value="en-US">English</option>
+          <option value="ar-SA">Arabic (العربية)</option>
+          <option value="he-IL">Hebrew (עברית)</option>
+        </select>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Close calendar"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+      </div>
+      <div className="scn-cal-surface">
       <div className="scn-cal-header">
         <button
           type="button"
@@ -217,6 +238,7 @@ export function CalendarHeatmap({
       )}
 
       <div className="scn-cal-trigger-text">{triggerText}</div>
+      </div>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { AntigravityCard } from './AntigravityCard';
 import { TrendChart } from './TrendChart';
 import { CalendarHeatmap } from './CalendarHeatmap';
 import { ObservabilityPanel } from './ObservabilityPanel';
+import { OrchestrationFlow } from './OrchestrationFlow';
 import { SessionDrawer } from './SessionDrawer';
 import { usePoll } from '../lib/hooks';
 import type { StatsPayload, AntigravityPayload, CalendarPayload, SessionRow, ModelRow } from '../lib/types';
@@ -50,7 +51,7 @@ export default function Dashboard() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const statsPoll = usePoll<StatsPayload>('/api/stats', 5000);
-  const agyPoll = usePoll<AntigravityPayload>('/api/antigravity', 60000);
+  const agyPoll = usePoll<AntigravityPayload>('/api/antigravity?refresh=1', 30000);
   const calPoll = usePoll<CalendarPayload>('/api/calendar', 60000);
 
   const stats = statsPoll.data;
@@ -80,6 +81,35 @@ export default function Dashboard() {
     );
   }, [stats?.models, searchQuery]);
 
+  const calendarLabel =
+    rangeStart && rangeEnd
+      ? `${rangeStart} – ${rangeEnd}`
+      : selectedDate || 'Pick date';
+
+  const calendarNode = (
+    <CalendarHeatmap
+      calRows={calRows}
+      trendRows={stats?.trend || []}
+      trendRangeDays={trendRangeDays}
+      selectedDate={selectedDate}
+      rangeStart={rangeStart}
+      rangeEnd={rangeEnd}
+      degraded={!!calPoll.degraded}
+      onSelectDay={(d) => {
+        setRangeStart(d);
+        setRangeEnd(null);
+        setSelectedDate(d);
+      }}
+      onSelectRange={(s, e) => {
+        setRangeStart(s);
+        setRangeEnd(e);
+        setSelectedDate(e);
+      }}
+      open={calendarOpen}
+      onClose={() => setCalendarOpen(false)}
+    />
+  );
+
   return (
     <>
       <Shell
@@ -92,49 +122,56 @@ export default function Dashboard() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onExportCsv={() => exportCsv(filteredSessions)}
-      >
-        <SummaryCards
-          summary={stats?.summary || null}
-          sessions={stats?.sessions || []}
-          trend={stats?.trend || []}
-          calRows={calRows}
-        />
-        <TrendChart
-          trend={stats?.trend || []}
-          models={stats?.models || []}
-          calendarRows={calRows}
-          trendRangeDays={trendRangeDays}
-          onRangeChange={setTrendRangeDays}
-          selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
-        />
-        <AntigravityCard agyPoll={agyPoll} />
-        <ModelsTable models={filteredModels} trend={stats?.trend || []} />
-        <SessionsTable sessions={filteredSessions} onInspect={setInspectorId} />
-        <ObservabilityPanel onInspect={setInspectorId} />
-      </Shell>
-
-      <CalendarHeatmap
-        calRows={calRows}
-        trendRows={stats?.trend || []}
         trendRangeDays={trendRangeDays}
-        selectedDate={selectedDate}
-        rangeStart={rangeStart}
-        rangeEnd={rangeEnd}
-        degraded={!!calPoll.degraded}
-        onSelectDay={(d) => {
-          setRangeStart(d);
+        onRangeChange={setTrendRangeDays}
+        calendarOpen={calendarOpen}
+        onToggleCalendar={() => setCalendarOpen((v) => !v)}
+        calendarLabel={calendarLabel}
+        calendarNode={calendarNode}
+        showReset={!!(selectedDate || rangeStart)}
+        onResetDate={() => {
+          setSelectedDate(null);
+          setRangeStart(null);
           setRangeEnd(null);
-          setSelectedDate(d);
         }}
-        onSelectRange={(s, e) => {
-          setRangeStart(s);
-          setRangeEnd(e);
-          setSelectedDate(e);
-        }}
-        open={calendarOpen}
-        onClose={() => setCalendarOpen(false)}
-      />
+      >
+        {(activeNav === 'overview' || activeNav === 'tokens') && (
+          <>
+            <SummaryCards
+              summary={stats?.summary || null}
+              sessions={stats?.sessions || []}
+              trend={stats?.trend || []}
+              calRows={calRows}
+            />
+            <TrendChart
+              trend={stats?.trend || []}
+              models={stats?.models || []}
+              calendarRows={calRows}
+              trendRangeDays={trendRangeDays}
+              onRangeChange={setTrendRangeDays}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+            />
+            <AntigravityCard agyPoll={agyPoll} />
+          </>
+        )}
+        {(activeNav === 'overview' || activeNav === 'flow') && (
+          <OrchestrationFlow
+            sessions={filteredSessions}
+            models={stats?.models || []}
+            onInspect={setInspectorId}
+          />
+        )}
+        {(activeNav === 'overview' || activeNav === 'models') && (
+          <ModelsTable models={filteredModels} trend={stats?.trend || []} />
+        )}
+        {(activeNav === 'overview' || activeNav === 'sessions') && (
+          <SessionsTable sessions={filteredSessions} onInspect={setInspectorId} />
+        )}
+        {(activeNav === 'overview' || activeNav === 'models') && (
+          <ObservabilityPanel onInspect={setInspectorId} />
+        )}
+      </Shell>
 
       <SessionDrawer
         sessionId={inspectorId}
