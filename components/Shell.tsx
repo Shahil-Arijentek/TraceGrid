@@ -16,13 +16,15 @@ interface ShellProps {
   inspectorId: string | null;
   onInspect: (id: string) => void;
   onCloseInspector: () => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  onExportCsv: () => void;
   children?: React.ReactNode;
 }
 
-export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, onCloseInspector, children }: ShellProps) {
+export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, onCloseInspector, searchQuery, onSearchChange, onExportCsv, children }: ShellProps) {
   const headerTitleRef = useRef<HTMLSpanElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [searchQuery, setSearchQuery] = useState('');
 
   // Port: tabTitles (3351-3356) + switchNav (3358-3370)
   const tabTitles: Record<NavTab, string> = {
@@ -144,7 +146,7 @@ export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, o
             <span>Open Inspector</span>
             <span className="nav-badge">⌘I</span>
           </button>
-          <button type="button" className="nav-item">
+          <button type="button" className="nav-item" onClick={onExportCsv}>
             <span>Export CSV</span>
             <span className="nav-badge">↓</span>
           </button>
@@ -188,7 +190,7 @@ export function Shell({ stats, activeNav, onNavChange, inspectorId, onInspect, o
                 placeholder="Search sessions, models, IDs…"
                 aria-label="Search sessions and models"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => onSearchChange(e.target.value)}
               />
               <span className="search-kbd">/</span>
             </div>

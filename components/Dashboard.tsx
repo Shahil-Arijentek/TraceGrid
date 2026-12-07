@@ -2,7 +2,7 @@
 // Main dashboard component — composes Shell + all data panels.
 // Port of dashboard.py load() (2940-2955) and render() (3383-3390).
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Shell } from './Shell';
 import { SummaryCards } from './SummaryCards';
 import { ModelsTable } from './ModelsTable';
@@ -13,7 +13,31 @@ import { CalendarHeatmap } from './CalendarHeatmap';
 import { ObservabilityPanel } from './ObservabilityPanel';
 import { SessionDrawer } from './SessionDrawer';
 import { usePoll } from '../lib/hooks';
-import type { StatsPayload, AntigravityPayload, CalendarPayload } from '../lib/types';
+import type { StatsPayload, AntigravityPayload, CalendarPayload, SessionRow, ModelRow } from '../lib/types';
+
+function exportCsv(sessions: SessionRow[]) {
+  const header = '"Session","Source","Model","Input","Output","Total","Health"';
+  const rows = sessions.map((s) => {
+    const q = (v: unknown) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    return [
+      q(s.id),
+      q(s.source),
+      q(s.model),
+      q(s.input_tokens || 0),
+      q(s.output_tokens || 0),
+      q(s.total_tokens || 0),
+      q(s.health || ''),
+    ].join(',');
+  });
+  const csv = [header, ...rows].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'agent-fleet-telemetry-' + new Date().toISOString().slice(0, 10) + '.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function Dashboard() {
   const [activeNav, setActiveNav] = useState<'overview' | 'flow' | 'tokens' | 'models' | 'sessions'>('overview');
@@ -23,6 +47,7 @@ export default function Dashboard() {
   const [rangeStart, setRangeStart] = useState<string | null>(null);
   const [rangeEnd, setRangeEnd] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const statsPoll = usePoll<StatsPayload>('/api/stats', 5000);
   const agyPoll = usePoll<AntigravityPayload>('/api/antigravity', 60000);
@@ -30,6 +55,30 @@ export default function Dashboard() {
 
   const stats = statsPoll.data;
   const calRows = calPoll.data?.calendar || [];
+
+  // Global search filter (port of dashboard.py:3419-3437): case-insensitive substring
+  // across session id/model/source and model display_name/model.
+  const filteredSessions = useMemo(() => {
+    const all: SessionRow[] = stats?.sessions || [];
+    if (!searchQuery.trim()) return all;
+    const q = searchQuery.trim().toLowerCase();
+    return all.filter(
+      (s) =>
+        (s.id || '').toLowerCase().includes(q) ||
+        (s.model || '').toLowerCase().includes(q) ||
+        (s.source || '').toLowerCase().includes(q),
+    );
+  }, [stats?.sessions, searchQuery]);
+
+  const filteredModels = useMemo(() => {
+    const all: ModelRow[] = stats?.models || [];
+    if (!searchQuery.trim()) return all;
+    const q = searchQuery.trim().toLowerCase();
+    return all.filter(
+      (m) =>
+        (m.model || '').toLowerCase().includes(q),
+    );
+  }, [stats?.models, searchQuery]);
 
   return (
     <>
@@ -40,6 +89,9 @@ export default function Dashboard() {
         inspectorId={inspectorId}
         onInspect={setInspectorId}
         onCloseInspector={() => setInspectorId(null)}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        onExportCsv={() => exportCsv(filteredSessions)}
       >
         <SummaryCards
           summary={stats?.summary || null}
@@ -57,8 +109,8 @@ export default function Dashboard() {
           onSelectDate={setSelectedDate}
         />
         <AntigravityCard agyPoll={agyPoll} />
-        <ModelsTable models={stats?.models || []} trend={stats?.trend || []} />
-        <SessionsTable sessions={stats?.sessions || []} onInspect={setInspectorId} />
+        <ModelsTable models={filteredModels} trend={stats?.trend || []} />
+        <SessionsTable sessions={filteredSessions} onInspect={setInspectorId} />
         <ObservabilityPanel onInspect={setInspectorId} />
       </Shell>
 
