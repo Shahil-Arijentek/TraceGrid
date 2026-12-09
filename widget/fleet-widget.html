@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent Fleet Widget</title>
+<style>
+  /* Theme vars (--foreground, --muted-foreground, --accent, --border, --card) are injected by the frame. */
+  :root {
+    --ok: #34d399;
+    --live: #38bdf8;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; color: var(--foreground); }
+  body {
+    font: 13px/1.4 var(--font-sans, system-ui, -apple-system, sans-serif);
+    font-family: inherit;
+    -webkit-font-smoothing: antialiased;
+  }
+  .w {
+    /* Two KPI cards on top, full-width rows below. Explicit 2-col grid so the
+       tree/model cards always span the full frame (auto-fit would shrink them). */
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+  }
+  @media (max-width: 420px) { .w { grid-template-columns: minmax(0, 1fr); } }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    min-width: 0;
+  }
+  /* Every card below the two KPI tiles spans the full frame width. */
+  .card.wide, .card.tree-card { grid-column: 1 / -1; }
+  .label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .big {
+    font-size: 22px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+    letter-spacing: -.01em;
+  }
+  .sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    margin-top: 1px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-foreground, #94a3b8); flex: 0 0 auto; }
+  .dot.live { background: var(--live); box-shadow: 0 0 8px rgba(56,189,248,.9); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .4 } }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted-foreground);
+  }
+  .badge.live { color: var(--live); border-color: rgba(56,189,248,.4); }
+  .spark { display: block; width: 100%; height: 36px; margin-top: 6px; }
+  .spark-labels { display: flex; justify-content: space-between; font-size: 9px; font-family: var(--mono); color: var(--muted-foreground); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .spark path.line { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+  .spark path.area { fill: var(--accent); opacity: .12; }
+  .spark rect.bar { fill: var(--accent); opacity: .35; rx: 2; }
+  .spark rect.bar:last-of-type { opacity: .9; }
+  .spark text { fill: var(--muted-foreground); font-size: 9px; font-family: var(--mono); }
+  .models { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+  .m { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; font-size: 11.5px; }
+  .m .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+  .m .val { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .m .track { grid-column: 1 / -1; height: 4px; background: var(--border); border-radius: 999px; overflow: hidden; }
+  .m .fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width .5s ease; }
+  .tree { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; }
+  /* dot | name (takes the slack, min 0 so it can ellipsize) | model | tokens */
+  .node { display: grid; grid-template-columns: 10px minmax(0, 1fr) max-content max-content; align-items: center; gap: 8px; min-width: 0; }
+  .node.child { padding-left: 18px; position: relative; }
+  .node.child::before { content: ''; position: absolute; left: 7px; top: 50%; width: 7px; height: 1px; background: var(--border); }
+  .node .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .node .mdl { font-family: var(--mono); font-size: 10px; color: var(--muted-foreground); white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .node .tk { font-family: var(--mono); font-size: 10px; color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--card); font-size: 11px; max-width: 100%;
+  }
+  .chip .cd { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); flex: 0 0 auto; }
+  .chip.running .cd { background: var(--live); animation: pulse 1.2s ease-in-out infinite; }
+  .chip.done .cd { background: var(--ok); }
+  .chip.failed .cd { background: var(--bad); }
+  .chip .cl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .chip .rt { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted-foreground); }
+  .alert { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--warn); }
+  .alert b { font-variant-numeric: tabular-nums; }
+  .foot {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 10px; color: var(--muted-foreground); margin-top: 2px; font-variant-numeric: tabular-nums;
+  }
+  .foot a { color: var(--accent); text-decoration: none; }
+  .err { color: var(--bad); font-size: 11px; }
+  .skeleton { color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="w" id="app"></div>
+
+<script>
+(() => {
+  const API = 'http://127.0.0.1:8787';
+  const POLL_MS = 5000;
+  const app = document.getElementById('app');
+
+  // ---- formatters -------------------------------------------------------
+  const fmtK = (n) => {
+    n = Number(n) || 0;
+    if (Math.abs(n) < 1000) return String(n);
+    if (Math.abs(n) < 1e6) return (n / 1e3).toFixed(1) + 'K';
+    if (Math.abs(n) < 1e9) return (n / 1e6).toFixed(1) + 'M';
+    return (n / 1e9).toFixed(2) + 'B';
+  };
+  const rel = (iso) => {
+    if (!iso) return '';
+    const t = new Date(iso.replace(' ', 'T')).getTime();
+    if (!isFinite(t)) return '';
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return `${Math.floor(s)}s ago`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+    return `${Math.floor(s / 86400)}d ago`;
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const todayKey = () => { const d = new Date(); const p = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+
+  // ---- sparkline (14-day tokens) --------------------------------------
+  function sparkline(trend, height) {
+    const byDay = new Map();
+    for (const r of trend) byDay.set(r.date, (byDay.get(r.date) || 0) + (Number(r.total_tokens) || 0));
+    const days = [];
+    const now = new Date();
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(now); d.setDate(now.getDate() - i);
+      const p = (x) => String(x).padStart(2, '0');
+      const k = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+      days.push({ k, v: byDay.get(k) || 0 });
+    }
+    const max = Math.max(1, ...days.map((d) => d.v));
+    const padL = 2, padR = 2, padT = 4, padB = 12;
+    // Fixed logical viewBox: the SVG is CSS-stretched to 100% width
+    // (preserveAspectRatio="none"), so the bars always fill the card regardless
+    // of the frame's pixel width. Text is kept out of the stretched region.
+    const VW = 560;
+    const iw = Math.max(10, VW - padL - padR), ih = height - padT - padB;
+    const step = iw / days.length;
+    const barW = Math.max(2, step * 0.62);
+    const today = todayKey();
+    const bars = days.map((d, i) => {
+      const h = Math.max(d.v > 0 ? 2 : 0, (d.v / max) * ih);
+      const x = padL + i * step + (step - barW) / 2;
+      const y = padT + ih - h;
+      const cls = d.k === today ? 'bar today' : 'bar';
+      return `<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2"><title>${d.k} · ${fmtK(d.v)} tok</title></rect>`;
+    }).join('');
+    const first = days[0].k.slice(5), last = days[days.length - 1].k.slice(5);
+    // Labels are HTML (not SVG text) so horizontal stretching never distorts them.
+    return `<svg class="spark" viewBox="0 0 ${VW} ${height - padB + 2}" preserveAspectRatio="none" aria-label="14-day token usage">${bars}</svg>
+      <div class="spark-labels"><span>${first}</span><span>${last}</span></div>`;
+  }
+
+  // ---- render -----------------------------------------------------------
+  let stats = null, orch = null, err = null;
+
+  function render() {
+    if (err && !stats) { app.innerHTML = `<div class="card wide"><div class="err">⚠ ${esc(err)}</div><div class="sub">Waiting for the dashboard on ${API}…</div></div>`; return; }
+    if (!stats) { app.innerHTML = `<div class="card wide skeleton">Loading fleet…</div>`; return; }
+
+    const s = stats.summary || {};
+    const sess = stats.sessions || [];
+    const models = stats.models || [];
+    const trend = stats.trend || [];
+    const activeSess = sess.filter((x) => x.active).length;
+
+    const r = orch && orch.root;
+    const kids = (orch && orch.children) || [];
+    const disp = (orch && orch.dispatches) || [];
+    const isLive = !!(orch && orch.live && r && r.active);
+    const rootLabel = (() => {
+      const junk = /^[\s.\-–—_~#*·•|/\\:,;!?]{1,3}$/;
+      const c = (v) => { const t = (v ?? '').replace(/\s+/g, ' ').trim(); return t && !junk.test(t) ? t : null; };
+      if (!r) return null;
+      // Title → display_name → source + id suffix. Model is shown in its own
+      // column, so never reuse it as the label (it would render twice).
+      return c(r.title) || c(r.display_name) || `${r.source || 'session'} ${(r.id || '').replace(/^(local|cli|gui|subagent|oneshot)-?/, '').slice(0, 18)}`;
+    })();
+
+    // today's tokens from trend
+    const tk = todayKey();
+    const todayTok = trend.filter((x) => x.date === tk).reduce((a, x) => a + (Number(x.total_tokens) || 0), 0);
+    const cachePct = (s.input_tokens + s.cache_read_tokens) > 0
+      ? Math.round((s.cache_read_tokens / (s.input_tokens + s.cache_read_tokens)) * 100) : 0;
+    const orphanLost = sess.filter((x) => /orphan_reap/.test(x.end_reason || ''))
+      .reduce((a, x) => a + (Number(x.total_tokens) || 0), 0);
+
+    const maxModel = Math.max(1, ...models.map((m) => Number(m.total_tokens) || 0));
+    const modelRows = models.slice(0, 5).map((m) => `
+      <div class="m">
+        <span class="name" title="${esc(m.model)}">${esc(m.model || 'unknown')}</span>
+        <span class="val">${fmtK(m.total_tokens)}</span>
+        <span class="track"><span class="fill" style="width:${((Number(m.total_tokens) || 0) / maxModel) * 100}%"></span></span>
+      </div>`).join('');
+
+    const rootTok = r ? (Number(r.input_tokens) || 0) + (Number(r.output_tokens) || 0) : 0;
+    const treeRows = r ? [
+      `<div class="node">
+         <span class="dot ${r.active ? 'live' : ''}"></span>
+         <span class="nm" title="${esc(rootLabel)}">${esc(rootLabel)}</span>
+         <span class="mdl">${esc(r.model || '')}</span>
+         <span class="tk">${fmtK(rootTok)}</span>
+       </div>`,
+      ...kids.slice(0, 6).map((k) => {
+        const kt = (Number(k.input_tokens) || 0) + (Number(k.output_tokens) || 0);
+        const kl = (() => {
+          const junk = /^[\s.\-–—_~#*·•|/\\:,;!?]{1,3}$/;
+          const c = (v) => { const t = (v ?? '').replace(/\s+/g, ' ').trim(); return t && !junk.test(t) ? t : null; };
+          return c(k.title) || c(k.display_name) || `${k.source || 'session'} ${(k.id || '').slice(0, 18)}`;
+        })();
+        return `<div class="node child">
+          <span class="dot ${k.active ? 'live' : ''}"></span>
+          <span class="nm" title="${esc(kl)}">${esc(kl)}</span>
+          <span class="mdl">${esc(k.model || '')}</span>
+          <span class="tk">${fmtK(kt)}</span>
+        </div>`;
+      }),
+    ].join('') : `<div class="sub">No orchestration runs yet</div>`;
+
+    const chips = disp.slice(0, 8).map((d) => {
+      const st = String(d.state || '').toLowerCase();
+      const cls = /running|started|pending|queued/.test(st) ? 'running' : /fail|error|cancel/.test(st) ? 'failed' : 'done';
+      const label = d.task_label || (d.delegation_id || '').slice(0, 12);
+      return `<span class="chip ${cls}" title="${esc(label)}">
+        <span class="cd"></span><span class="cl">${esc(label)}</span>${d.task_route ? `<span class="rt">${esc(d.task_route)}</span>` : ''}
+      </span>`;
+    }).join('');
+
+    app.innerHTML = `
+      <div class="card tree-card">
+        <div class="row">
+          <span class="badge ${isLive ? 'live' : ''}"><span class="dot ${isLive ? 'live' : ''}"></span>${isLive ? 'LIVE' : 'IDLE'}</span>
+          <span class="sub">${kids.length ? `${kids.length} agent${kids.length > 1 ? 's' : ''}` : 'direct run'}</span>
+        </div>
+        <div class="tree">${treeRows}</div>
+        ${chips ? `<div class="chips">${chips}</div>` : ''}
+      </div>
+
+      <div class="card">
+        <div class="label">Tokens today</div>
+        <div class="big">${fmtK(todayTok)}</div>
+        <div class="sub">${activeSess} running · ${s.sessions ?? 0} sessions</div>
+        <div class="label" style="margin-top:10px">Cache hit</div>
+        <div class="big" style="font-size:18px">${cachePct}%</div>
+        <div class="sub">read ${fmtK(s.cache_read_tokens)} of ${fmtK((s.input_tokens || 0) + (s.cache_read_tokens || 0))}</div>
+      </div>
+
+      <div class="card wide">
+        <div class="row">
+          <span class="label">14-day token usage</span>
+          <span class="sub">${fmtK(s.total_tokens)} all-time</span>
+        </div>
+        <div class="spark-slot">${sparkline(trend, 46)}</div>
+      </div>
+
+      <div class="card wide">
+        <div class="row">
+          <span class="label">Models by tokens</span>
+          <span class="sub">${models.length} models</span>
+        </div>
+        <div class="models">${modelRows || '<div class="sub">No model usage yet</div>'}</div>
+      </div>
+
+      <div class="card wide">
+        <div class="row">
+          <span class="alert">⚠ <b>${fmtK(orphanLost)}</b> tokens lost to orphaned sessions (${sess.filter((x) => /orphan_reap/.test(x.end_reason || '')).length} reaped)</span>
+          <span class="foot"><span>${err ? esc(err) : `updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`}</span><a href="${API}/" target="_blank">open dashboard ↗</a></span>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---- data -------------------------------------------------------------
+  async function fetchJson(url) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 6000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
+      return await res.json();
+    } finally { clearTimeout(t); }
+  }
+
+  let inflight = false;
+  async function tick() {
+    if (inflight) return;
+    inflight = true;
+    try {
+      const [a, b] = await Promise.all([
+        fetchJson(`${API}/api/stats`),
+        fetchJson(`${API}/api/orchestration`).catch((e) => ({ __err: e.message })),
+      ]);
+      stats = a;
+      if (b && b.__err) { orch = null; err = `orchestration: ${b.__err}`; } else { orch = b; err = null; }
+    } catch (e) {
+      err = e.name === 'AbortError' ? 'request timed out' : (e.message || 'fetch failed');
+    } finally {
+      inflight = false;
+      render();
+    }
+  }
+
+  // ---- lifecycle ---------------------------------------------------------
+  // The layout is pure CSS (grid + stretched SVG), so no width measurement or
+  // resize observer is needed. Paint synchronously on load — do NOT gate the
+  // first paint on requestAnimationFrame: rAF never fires in a hidden tab
+  // (which the preview pane often is) and the widget would stay blank.
+  render();
+  tick();
+  setInterval(tick, POLL_MS);
+})();
+</script>
+</body>
+</html>
