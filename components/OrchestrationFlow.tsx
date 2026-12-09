@@ -6,6 +6,9 @@ import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { fmtTokens, relTime, colorFor, modelIndexMap } from '../lib/format-client';
 import { tierForModel } from './ModelsTable';
 import type { ModelRow, SessionRow } from '../lib/types';
+import { usePoll } from '../lib/hooks';
+import { sessionLabel } from '../lib/session-label';
+import type { OrchestrationPayload } from './orchestration-types';
 
 interface OrchestrationFlowProps {
   sessions: SessionRow[];
@@ -41,6 +44,7 @@ function fmtDuration(sec: number | null | undefined): string {
 
 export function OrchestrationFlow({ sessions, models, onInspect }: OrchestrationFlowProps) {
   const [flowWindowMins, setFlowWindowMins] = useState(0);
+  const [focus, setFocus] = useState<'live' | 'all'>('live');
   const [edges, setEdges] = useState<FlowEdge[]>([]);
   const [svgSize, setSvgSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
@@ -106,9 +110,102 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
     return { groups, maxTok, connections };
   }, [sessions, flowWindowMins]);
 
+  // Live-first orchestration data (always polled; only consumed in Live mode).
+  const orchPoll = usePoll<OrchestrationPayload>('/api/orchestration', 4000);
+
+  // Effective groups/connections: Live mode renders the live root + children;
+  // falls back to historical groups when there is no live root yet.
+  const { effectiveGroups, effectiveConnections, liveDispatches } = useMemo(() => {
+    if (focus === 'live' && orchPoll.data && orchPoll.data.root) {
+      const root = orchPoll.data.root;
+      const children = orchPoll.data.children || [];
+      const conns: PendingConn[] = children.map((child) => {
+        const isActive = !!(root.active || child.active);
+        return {
+          parentId: root.id,
+          childId: child.id,
+          active: isActive,
+          color: isActive ? '#38bdf8' : colorFor(child.model || root.model, indexMap),
+        };
+      });
+      return {
+        effectiveGroups: [{ root, kids: children }],
+        effectiveConnections: conns,
+        liveDispatches: orchPoll.data.dispatches || [],
+      };
+    }
+    return {
+      effectiveGroups: groups,
+      effectiveConnections: connections,
+      liveDispatches: focus === 'live' ? orchPoll.data?.dispatches || [] : [],
+    };
+  }, [focus, orchPoll.data, groups, connections, indexMap]);
+
+  const liveOrch = focus === 'live' ? orchPoll.data : null;
+  const liveRoot = liveOrch?.root || null;
+  const liveKids = liveOrch?.children || [];
+  const rootLabel = liveRoot ? sessionLabel(liveRoot, 48) : '—';
+  const showEmptyLive =
+    focus === 'live' && !liveRoot && effectiveGroups.length === 0;
+
+  // Task dispatch strip helpers (Live mode only).
+  const dispatchAgentCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const d of liveDispatches) {
+      if (d.child_session_id) ids.add(d.child_session_id);
+    }
+    return ids.size;
+  }, [liveDispatches]);
+
+  const dispatchDotClass = (state: string): string => {
+    const s = state.toLowerCase();
+    if (s === 'running') return 'is-running';
+    if (s === 'completed' || s === 'delivered' || s === 'done') return 'is-done';
+    if (s === 'failed' || s === 'error') return 'is-failed';
+    return 'is-pending';
+  };
+
+  const renderDispatchChips = () => {
+    if (liveDispatches.length === 0) return null;
+    return (
+      <div className="dispatch-strip">
+        <div className="dispatch-strip-head">
+          <span className="dispatch-strip-title">Task dispatches</span>
+          <span className="dispatch-count">
+            {liveDispatches.length} tasks · {dispatchAgentCount} agents
+          </span>
+        </div>
+        <div className="dispatch-chips">
+          {liveDispatches.map((d) => {
+            const clickable = !!d.child_session_id;
+            const route = d.task_route;
+            const routeCls =
+              route && ['fast', 'standard', 'deep', 'tiny'].includes(route)
+                ? `tier-${route}`
+                : 'tier-standard';
+            return (
+              <div
+                key={d.delegation_id}
+                className={`dispatch-chip ${dispatchDotClass(d.state)}`}
+                data-clickable={clickable ? 'true' : undefined}
+                title={d.task_label || d.delegation_id.slice(0, 12)}
+                onClick={clickable ? () => onInspect(d.child_session_id as string) : undefined}
+              >
+                <span className="chip-dot" />
+                <span className="chip-label">{d.task_label || d.delegation_id.slice(0, 12)}</span>
+                {route && <span className={`chip-route ${routeCls}`}>{route}</span>}
+                <span className="chip-time">{relTime(d.dispatched_at_iso)}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const computeEdges = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !connections.length) {
+    if (!canvas) {
       setEdges([]);
       return;
     }
@@ -117,7 +214,7 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
     setSvgSize({ w: canvas.clientWidth, h: canvas.scrollHeight });
 
     const nextEdges: FlowEdge[] = [];
-    for (const conn of connections) {
+    for (const conn of effectiveConnections) {
       const pEl = nodeRefs.current.get(conn.parentId);
       const cEl = nodeRefs.current.get(conn.childId);
       if (!pEl || !cEl) continue;
@@ -131,7 +228,7 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
       nextEdges.push({ x1, y1, x2, y2, active: conn.active, color: conn.color });
     }
     setEdges(nextEdges);
-  }, [connections]);
+  }, [effectiveConnections]);
 
   useEffect(() => {
     const id = requestAnimationFrame(computeEdges);
@@ -170,7 +267,7 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
   const arcDash = (pct / 100) * arcLen;
 
   const renderNodeCard = (s: SessionRow, isParent: boolean) => {
-    const titleTxt = s.title || s.display_name || s.model || s.id;
+    const titleTxt = sessionLabel(s);
     const statusCls = s.active
       ? 'flow-status-running'
       : s.health && s.health !== 'ok'
@@ -233,24 +330,83 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
               Parent conductors → delegated subagents · click any node to inspect
             </span>
           </div>
-          <div className="range-pills" role="group" aria-label="Orchestration window">
+          <div className="range-pills" role="group" aria-label="Orchestration focus">
             {[
-              { mins: 15, label: '15m' },
-              { mins: 60, label: '1h' },
-              { mins: 1440, label: '24h' },
-              { mins: 0, label: 'All' },
-            ].map(({ mins, label }) => (
+              { key: 'live' as const, label: 'Live' },
+              { key: 'all' as const, label: 'All' },
+            ].map(({ key, label }) => (
               <button
-                key={mins}
+                key={key}
                 type="button"
-                className={`range-pill ${flowWindowMins === mins ? 'is-active' : ''}`}
-                onClick={() => setFlowWindowMins(mins)}
+                className={`range-pill ${focus === key ? 'is-active' : ''}`}
+                onClick={() => setFocus(key)}
               >
                 {label}
               </button>
             ))}
           </div>
+          {focus === 'all' && (
+            <div className="range-pills" role="group" aria-label="Orchestration window">
+              {[
+                { mins: 15, label: '15m' },
+                { mins: 60, label: '1h' },
+                { mins: 1440, label: '24h' },
+                { mins: 0, label: 'All' },
+              ].map(({ mins, label }) => (
+                <button
+                  key={mins}
+                  type="button"
+                  className={`range-pill ${flowWindowMins === mins ? 'is-active' : ''}`}
+                  onClick={() => setFlowWindowMins(mins)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
+
+        {focus === 'live' && (() => {
+          const isLive = !!liveRoot;
+          const bannerCls = [
+            'flow-focus-banner',
+            isLive ? 'is-live' : 'is-idle',
+            orchPoll.data?.degraded ? 'is-degraded' : '',
+          ].filter(Boolean).join(' ');
+          if (orchPoll.error && !orchPoll.data) {
+            return (
+              <div className={bannerCls}>
+                <span className="banner-dot" />
+                <span>Live feed unavailable</span>
+              </div>
+            );
+          }
+          if (isLive) {
+            return (
+              <div className={bannerCls}>
+                <span className="banner-dot" />
+                <span>
+                  LIVE · watching {rootLabel} ·{' '}
+                  {liveKids.length === 0 ? 'direct run' : `${liveKids.length} agents`}
+                </span>
+              </div>
+            );
+          }
+          const lastCompleted = (orchPoll.data?.dispatches || []).find(
+            (d) => d.completed_at_ts !== null
+          );
+          const lastLabel =
+            (lastCompleted?.task_label || 'run') +
+            (lastCompleted ? ` · ${relTime(lastCompleted.dispatched_at_iso)}` : '');
+          return (
+            <div className={bannerCls}>
+              <span className="banner-dot" />
+              <span>
+                Idle · no live run · showing last completed {lastLabel}
+              </span>
+            </div>
+          );
+        })()}
 
         <div ref={canvasRef} className="flow-canvas">
           <svg
@@ -293,10 +449,10 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
             })}
           </svg>
 
-          {groups.length === 0 ? (
-            <div className="muted">No agent runs in this time window</div>
+          {showEmptyLive ? (
+            <div className="muted">No agent runs yet</div>
           ) : (
-            groups.map(({ root, kids }) => (
+            effectiveGroups.map(({ root, kids }) => (
               <div key={root.id} className="flow-group">
                 {renderNodeCard(root, true)}
                 <div className="flow-children">
@@ -309,6 +465,7 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
               </div>
             ))
           )}
+          {renderDispatchChips()}
         </div>
       </div>
 
@@ -389,7 +546,7 @@ export function OrchestrationFlow({ sessions, models, onInspect }: Orchestration
               <div className="muted">No recent agent activity</div>
             ) : (
               list.slice(0, 10).map((s) => {
-                const title = s.title || s.display_name || s.id;
+                const title = sessionLabel(s);
                 const action = s.active ? 'running' : `finished · ${fmtTokens(s.output_tokens)} out`;
                 return (
                   <div

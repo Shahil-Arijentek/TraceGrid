@@ -149,3 +149,24 @@ export interface AntigravityPayload {
   error?: string;
   stale?: boolean;
 }
+
+export interface OrchestrationDispatch {
+  delegation_id: string;
+  state: string;
+  dispatched_at_ts: number | null;
+  dispatched_at_iso: string | null;
+  completed_at_ts: number | null;
+  task_label: string | null;
+  task_route: string | null;
+  child_session_id: string | null;
+}
+
+export interface OrchestrationPayload {
+  root: SessionRow | null;
+  children: SessionRow[];
+  live: boolean;
+  live_root_count: number;
+  dispatches: OrchestrationDispatch[];
+  generated_at: string;
+  degraded?: boolean;
+}

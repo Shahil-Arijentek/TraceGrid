@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import type {
-  DayPayload, ModelRow, ObservabilityPayload, SessionDetail, SessionRow,
+  DayPayload, ModelRow, ObservabilityPayload, OrchestrationDispatch,
+  OrchestrationPayload, SessionDetail, SessionRow,
   Summary, TrendRow,
 } from './types.ts';
 
@@ -58,6 +59,54 @@ function localDateKey(ts: number): string {
   const d = new Date(ts * 1000);
   const p = (x: number) => String(x).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Local 'YYYY-MM-DD HH:MM:SS' — mirrors lib/http.ts nowStamp() (data layer stays import-free). */
+function nowStampLocal(): string {
+  const d = new Date();
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+    `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** First non-empty string among the candidate slots, trimmed to 80 chars. */
+function firstLabel(candidates: unknown[]): string | null {
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim() !== '') return c.trim().slice(0, 80);
+  }
+  return null;
+}
+
+/** Extract a display label from a defensively-parsed task_json value. */
+function taskLabel(parsed: unknown): string | null {
+  if (typeof parsed === 'string') return parsed.slice(0, 80);
+  if (parsed === null || typeof parsed !== 'object') return null;
+  const obj = parsed as Record<string, unknown>;
+  if (Array.isArray(obj.tasks)) {
+    const tasks = obj.tasks as unknown[];
+    if (tasks.length > 0 && typeof tasks[0] === 'object' && tasks[0] !== null) {
+      const first = tasks[0] as Record<string, unknown>;
+      return firstLabel([first['label'], first['name'], first['title'], first['goal']]);
+    }
+  }
+  return firstLabel([obj['label'], obj['name'], obj['title'], obj['goal']]);
+}
+
+/** Extract a route/option from a defensively-parsed task_json value. */
+function taskRoute(parsed: unknown): string | null {
+  if (parsed === null || typeof parsed !== 'object') return null;
+  const obj = parsed as Record<string, unknown>;
+  const direct = typeof obj['option'] === 'string' ? obj['option']
+    : typeof obj['route'] === 'string' ? obj['route'] : null;
+  if (direct !== null) return direct;
+  if (Array.isArray(obj.tasks)) {
+    const tasks = obj.tasks as unknown[];
+    if (tasks.length > 0 && typeof tasks[0] === 'object' && tasks[0] !== null) {
+      const first = tasks[0] as Record<string, unknown>;
+      if (typeof first['option'] === 'string') return first['option'];
+    }
+  }
+  return null;
 }
 
 type Row = Record<string, unknown>;
@@ -583,6 +632,107 @@ export class UsageDB {
       }
 
       return { session: target, children, turns };
+    });
+  }
+
+  orchestration(): OrchestrationPayload {
+    return this.read((conn) => {
+      const allSess = querySessions(conn);
+      const byId = new Map<string, SessionRow & { started_at?: number | null }>();
+      for (const s of allSess) byId.set(s.id, s);
+
+      // A session is a root if it has no parent or its parent is absent.
+      const roots = allSess.filter(
+        (s) => !s.parent_session_id || !byId.has(s.parent_session_id),
+      );
+      // 'active' is computed as ended_at === null by querySessions().
+      const liveRoots = roots.filter((s) => s.active);
+      const liveRootCount = liveRoots.length;
+      const byStartDesc = (a: { started_at?: number | null },
+        b: { started_at?: number | null }) => (b.started_at ?? 0) - (a.started_at ?? 0);
+
+      let root: (SessionRow & { started_at?: number | null }) | null = null;
+      let live = false;
+      if (liveRoots.length > 0) {
+        root = [...liveRoots].sort(byStartDesc)[0];
+        live = true;
+      } else if (roots.length > 0) {
+        root = [...roots].sort(byStartDesc)[0];
+      }
+
+      const children: (SessionRow & { started_at?: number | null })[] = [];
+      if (root !== null) {
+        for (const s of allSess) {
+          if (s.parent_session_id === root.id) children.push(s);
+        }
+        children.sort((a, b) => (a.started_at ?? 0) - (b.started_at ?? 0));
+      }
+
+      const dispatches: OrchestrationDispatch[] = [];
+      if (root !== null && tableExists(conn, 'async_delegations')) {
+        const rows = conn.prepare(`
+          SELECT delegation_id, state, dispatched_at, completed_at, task_json
+          FROM async_delegations
+          WHERE parent_session_id = ? OR origin_session_id = ? OR origin_session = ?
+          ORDER BY dispatched_at DESC LIMIT 50
+        `).all(root.id, root.id, root.id) as Row[];
+
+        // Candidate children: 'Subagent:' titled, sorted by start ascending.
+        interface ChildCand { id: string; started_at_ts: number; claimed: boolean }
+        const childCands: ChildCand[] = children
+          .filter((c) => c.title !== null && c.title.startsWith('Subagent:'))
+          .map((c) => ({ id: c.id, started_at_ts: c.started_at ?? 0, claimed: false }));
+        childCands.sort((a, b) => a.started_at_ts - b.started_at_ts);
+
+        for (const row of rows) {
+          let parsed: unknown = null;
+          const rawTask = row['task_json'];
+          if (rawTask !== null && rawTask !== undefined) {
+            try {
+              parsed = JSON.parse(String(rawTask));
+            } catch {
+              // parity: swallow garbage task_json
+            }
+          }
+
+          // Greedy nearest-in-time unclaimed child, 1s tolerance window.
+          let childMatch: string | null = null;
+          const dispatchedAt = (row['dispatched_at'] as number | null) ?? null;
+          if (dispatchedAt !== null) {
+            const cutoff = dispatchedAt - 1;
+            for (const c of childCands) {
+              if (!c.claimed && c.started_at_ts >= cutoff) {
+                childMatch = c.id;
+                c.claimed = true;
+                break;
+              }
+            }
+          }
+
+          dispatches.push({
+            delegation_id: String(row['delegation_id']),
+            state: String(row['state']),
+            dispatched_at_ts: dispatchedAt,
+            dispatched_at_iso: iso(dispatchedAt),
+            completed_at_ts: (row['completed_at'] as number | null) ?? null,
+            task_label: taskLabel(parsed),
+            task_route: taskRoute(parsed),
+            child_session_id: childMatch,
+          });
+        }
+      }
+
+      if (root !== null) delete root.started_at;
+      for (const c of children) delete c.started_at;
+
+      return {
+        root,
+        children,
+        live,
+        live_root_count: liveRootCount,
+        dispatches,
+        generated_at: nowStampLocal(),
+      };
     });
   }
 }
