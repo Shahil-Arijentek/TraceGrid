@@ -3,9 +3,13 @@
 A small Swift menu bar app (`LSUIElement`, no Dock icon) that shows dashboard
 health at a glance:
 
-- The menu bar title shows the time of the last successful poll of the
-  dashboard (e.g. `Usage · 12s ago`).
-- The popover shows dashboard stats and a **Quit** button.
+- The menu bar title shows a live/idle marker and today's dashboard
+  tokens: a filled circle with the live children count and tokens-today
+  (e.g. `● 3 · 1.2M`) while orchestration is live, a hollow circle when idle
+  (e.g. `○ 0 · 1.2M`), or `⚠︎ offline` when the dashboard cannot be reached.
+- Clicking the title opens the popover: the fleet tree, dispatch chips,
+  tokens today, a 14-day sparkline, top models, the orphan alert, and a
+  **Quit** button.
 - It polls `http://127.0.0.1:8787/` every 5 seconds.
 
 Runs as a per-user **LaunchAgent** (`com.shahil.usage-dashboard.menubar`), so

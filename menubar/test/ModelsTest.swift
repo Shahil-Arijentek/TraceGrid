@@ -66,6 +66,8 @@ check("relTime(\"2026-12-17 11:59:40\") == \"20s ago\"",
       relTime("2026-12-17 11:59:40", now: fixedNow) == "20s ago")
 check("relTime(nil) == \"\"", relTime(nil, now: fixedNow) == "")
 check("relTime(\"garbage\") == \"\"", relTime("garbage", now: fixedNow) == "")
+check("relTime(future timestamp) == \"\" (clock skew guard)",
+      relTime("2026-12-17 12:00:40", now: fixedNow) == "")
 
 // tokensToday uses local date key
 var compsToday = DateComponents()

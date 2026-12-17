@@ -114,6 +114,7 @@ public func relTime(_ iso: String?, now: Date = Date()) -> String {
         .flatMap { $0.date(from: iso) }
     guard let then = parsed else { return "" }
     let seconds = now.timeIntervalSince(then)
+    if seconds < 0 { return "" } // future timestamp (clock skew): don't render "-5s ago"
     if seconds < 60 { return "\(Int(seconds))s ago" }
     if seconds < 3600 { return "\(Int(seconds / 60))m ago" }
     if seconds < 86400 { return "\(Int(seconds / 3600))h ago" }
@@ -214,6 +215,10 @@ public func sessionLabel(_ s: SessionRow) -> String {
 
 // dashboardURL lives here (not in the SwiftUI app file) so it stays
 // unit-testable under test.sh, which compiles only Models.swift + Store.swift.
+// The `127.0.0.1:8787` base URL below is intentionally hardcoded and must NOT
+// read USAGE_MENUBAR_BASE_URL — that override exists only to test the offline
+// title; deep links must always target the real dashboard. Do not "fix" this
+// by splitting the base URLs.
 /// Dashboard deep link: `http://127.0.0.1:8787/` with query item `session`
 /// only when `sessionID` is non-nil. Built with `URLComponents`, never
 /// string-concatenated, so the id is percent-encoded correctly.
