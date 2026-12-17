@@ -60,12 +60,23 @@ struct WidgetView: View {
     }
 
     private var modelBars: [ModelBar] {
-        let sorted = (store.stats?.models ?? [])
-            .sorted { ($0.total_tokens ?? 0) > ($1.total_tokens ?? 0) }
-            .prefix(3)
-        return Array(sorted).enumerated().map { idx, m in
-            ModelBar(id: idx, name: m.model ?? "unknown", value: m.total_tokens ?? 0)
+        let key = todayKey()
+        var byModel: [String: Double] = [:]
+        for row in store.stats?.trend ?? [] where row.date == key {
+            let name = (row.model?.isEmpty == false ? row.model! : "unknown")
+            byModel[name, default: 0] += row.total_tokens ?? 0
         }
+        let sorted = byModel
+            .filter { $0.value > 0 }
+            .sorted { $0.value > $1.value }
+            .prefix(3)
+        return Array(sorted).enumerated().map { idx, entry in
+            ModelBar(id: idx, name: entry.key, value: entry.value)
+        }
+    }
+
+    private var todayModelsTotal: Double {
+        max(modelBars.map(\.value).reduce(0, +), 1)
     }
 
     private var modelBarMax: Double {
@@ -480,14 +491,14 @@ struct WidgetView: View {
         }
     }
 
-    // MARK: - Top models
+    // MARK: - Today's models
 
     private var modelsCard: some View {
         card {
             VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("TOP MODELS")
+                sectionTitle("TODAY'S MODELS")
                 if modelBars.isEmpty {
-                    Text("No model usage yet")
+                    Text("No model usage today")
                         .font(.system(size: 10, design: .rounded))
                         .foregroundColor(Self.textTertiary)
                 } else {
@@ -509,6 +520,7 @@ struct WidgetView: View {
 
     private func modelRow(_ bar: ModelBar) -> some View {
         let ratio = modelBarMax > 0 ? min(max(bar.value / modelBarMax, 0), 1) : 0
+        let share = Int(((bar.value / todayModelsTotal) * 100).rounded())
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(bar.name)
@@ -516,7 +528,7 @@ struct WidgetView: View {
                     .foregroundColor(Self.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                Text(fmtK(bar.value))
+                Text("\(fmtK(bar.value)) · \(share)%")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundColor(Self.textPrimary)
