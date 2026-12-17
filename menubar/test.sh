@@ -8,13 +8,11 @@ STAGE="${TMPDIR:-/tmp}/usage-menubar-test-src"
 
 trap 'rm -f "$BIN"; rm -rf "$STAGE"' EXIT
 
-# swiftc only allows top-level code in a file named main.swift, so stage the
-# test sources there under that name (repo keeps the ModelsTest.swift name).
+# swiftc only allows top-level code in a file named main.swift, so concatenate
+# all test sources (glob order: 00-Harness, tests, zz-Exit) into one main.swift.
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-for f in "$ROOT"/menubar/test/*.swift; do
-  cp "$f" "$STAGE/main.swift"
-done
+cat "$ROOT"/menubar/test/*.swift > "$STAGE/main.swift"
 
 swiftc -target arm64-apple-macos13 \
   "$ROOT/menubar/src/Models.swift" \

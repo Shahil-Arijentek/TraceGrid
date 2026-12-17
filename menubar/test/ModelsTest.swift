@@ -1,16 +1,5 @@
 import Foundation
 
-// Tiny check harness: prints ok/FAIL per assertion, counts failures, exits non-zero on any.
-var failures = 0
-func check(_ name: String, _ cond: Bool) {
-    if cond {
-        print("ok - \(name)")
-    } else {
-        print("FAIL - \(name)")
-        failures += 1
-    }
-}
-
 // Build a struct of type T from a JSON string, so tests can construct values
 // without custom initializers on the Decodable structs.
 func fixture<T: Decodable>(_ json: String, as type: T.Type) -> T {
@@ -139,5 +128,3 @@ check("dispatchLabel: task_label trimmed", dispatchLabel(labelled) == "do the th
 let unlabelled = fixture(#"{"delegation_id":"abcdef1234567890","state":"running"}"#, as: OrchestrationDispatch.self)
 check("dispatchLabel: nil label → first 12 chars of delegation_id",
       dispatchLabel(unlabelled) == "abcdef123456")
-
-exit(failures == 0 ? 0 : 1)
