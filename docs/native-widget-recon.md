@@ -1,6 +1,6 @@
 # Native Mac widget — recon (parked, not built)
 
-Status: idea only. User declined building it on 2026-12-09. Nothing exists.
+Status: **built** — Option A (native menu bar app) shipped 2026-12-17 as `menubar/`; see `menubar/README.md`.
 
 ## What a "real Mac widget" would take on this machine
 

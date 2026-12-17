@@ -1,0 +1,69 @@
+# UsageMenuBar — native macOS menu bar app
+
+A small Swift menu bar app (`LSUIElement`, no Dock icon) that shows dashboard
+health at a glance:
+
+- The menu bar title shows the time of the last successful poll of the
+  dashboard (e.g. `Usage · 12s ago`).
+- The popover shows dashboard stats and a **Quit** button.
+- It polls `http://127.0.0.1:8787/` every 5 seconds.
+
+Runs as a per-user **LaunchAgent** (`com.shahil.usage-dashboard.menubar`), so
+it starts at login and restarts on crash — a sibling of the dashboard's own
+agent documented in [`docs/autostart.md`](../docs/autostart.md).
+
+## Build
+
+```bash
+./menubar/build.sh
+```
+
+Compiles `menubar/src/*.swift` into `build/UsageMenuBar.app` (arm64,
+ad-hoc signed).
+
+## Install / uninstall
+
+```bash
+./menubar/install.sh      # build + write plist + load the LaunchAgent
+./menubar/uninstall.sh    # bootout the agent + delete the plist
+```
+
+`install.sh` writes `~/Library/LaunchAgents/com.shahil.usage-dashboard.menubar.plist`
+with:
+
+- `ProgramArguments` = `/usr/bin/open -W <abs path>/build/UsageMenuBar.app`
+  (`-W` keeps the launchd job alive while the app runs, so `KeepAlive` works
+  without thrash-looping)
+- `RunAtLoad` + `KeepAlive` true, `ThrottleInterval` 10
+- Logs via `StandardOutPath`/`StandardErrorPath`
+
+Check status:
+
+```bash
+launchctl print gui/$(id -u)/com.shahil.usage-dashboard.menubar | grep -E 'state =|pid ='
+```
+
+## How to quit
+
+Click the menu bar icon → **Quit** in the popover. Quit boots out the
+LaunchAgent first (`launchctl bootout gui/<uid>/com.shahil.usage-dashboard.menubar`)
+and then exits, so `KeepAlive` will **not** relaunch it. It will not come back
+at login either — run `./menubar/install.sh` again to reinstall.
+
+## Troubleshooting
+
+- **Title shows "offline"** → the dashboard dev server is not running. Check
+  the dashboard agent (`docs/autostart.md`) or start `npm run dev` yourself.
+- **Menu bar item missing after a rebuild** → the running app is the old
+  binary. Re-run `./menubar/install.sh` (it rebuilds, reloads the agent).
+- **Agent status/logs**:
+
+  ```bash
+  launchctl print gui/$(id -u)/com.shahil.usage-dashboard.menubar | grep -E 'state =|pid ='
+  tail -f ~/Library/Logs/Usage/menubar.log
+  ```
+
+## Logs
+
+`~/Library/Logs/Usage/menubar.log` (both stdout and stderr; the directory is
+shared with the dashboard agent's logs).
