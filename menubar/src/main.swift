@@ -12,23 +12,22 @@ extension Store {
 struct UsageMenuBarApp: App {
     @StateObject private var store = Store()
     @StateObject private var poller = Poller()
-
-    init() {
-        // Scene.task is unavailable for MenuBarExtra on this SDK, so start the
-        // poller here. @MainActor state on an App struct is safe to touch from
-        // init; the Task hops to the main actor before touching the poller.
-        let store = store
-        let poller = poller
-        Task { @MainActor in
-            poller.start(store)
-        }
-    }
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         MenuBarExtra(store.title) {
             PopoverView(store: store)
         }
         .menuBarExtraStyle(.window)
+        .onChange(of: phase) { newPhase in
+            // Scene.task is unavailable for MenuBarExtra on this SDK; scenePhase
+            // .active fires once SwiftUI has installed the @StateObjects on the
+            // scene, so `store`/`poller` here are the REAL instances (reading
+            // them in init() creates throwaway copies — see SwiftUI runtime
+            // warning). Poller.start is idempotent, so repeat .active
+            // transitions are harmless.
+            if newPhase == .active { poller.start(store) }
+        }
     }
 }
 
