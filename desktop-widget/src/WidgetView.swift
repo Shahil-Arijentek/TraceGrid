@@ -1,16 +1,43 @@
 import SwiftUI
 import AppKit
 
+// MARK: - Real-time delta tracker (last 24 × 5s = 2 min)
+
+@MainActor
+private final class LiveUsageTracker: ObservableObject {
+    static let maxSamples = 24
+    @Published private(set) var deltas: [Double] = Array(repeating: 0, count: maxSamples)
+    private var lastTotal: Double?
+
+    func record(totalTokens: Double?) {
+        guard let total = totalTokens else { return }
+        let delta: Double
+        if let prev = lastTotal {
+            delta = max(0, total - prev)
+        } else {
+            delta = 0
+        }
+        lastTotal = total
+        deltas.append(delta)
+        if deltas.count > Self.maxSamples {
+            deltas.removeFirst(deltas.count - Self.maxSamples)
+        }
+    }
+
+    var latestDelta: Double { deltas.last ?? 0 }
+    var windowTotal: Double { deltas.reduce(0, +) }
+}
+
 // MARK: - WidgetView
 
 @MainActor
 struct WidgetView: View {
     @ObservedObject var store: Store
+    @StateObject private var tracker = LiveUsageTracker()
 
     // MARK: - Data access
 
     private var live: Bool { isLive(store.orch) }
-    private var trend: [Double] { trendSeries(store.stats?.trend ?? [], days: 14).map(\.value) }
     private var todayTokens: Double { tokensToday(store.stats?.trend ?? []) }
     private var cacheRead: Double { store.stats?.summary?.cache_read_tokens ?? 0 }
     private var cacheBase: Double { (store.stats?.summary?.input_tokens ?? 0) + cacheRead }
@@ -25,17 +52,6 @@ struct WidgetView: View {
         guard let orch = store.orch else { return 0 }
         return (orch.children ?? []).count + (orch.root == nil ? 0 : 1)
     }
-    private var sessions: [SessionRow] {
-        var rows: [SessionRow] = []
-        if let root = store.orch?.root { rows.append(root) }
-        rows.append(contentsOf: (store.orch?.children ?? []).prefix(3))
-        return rows
-    }
-    private var showsFleet: Bool {
-        live || !(store.orch?.children ?? []).isEmpty
-    }
-
-    private var trendMax: Double { max(trend.max() ?? 1, 1) }
 
     private struct ModelBar: Identifiable {
         let id: Int
@@ -85,9 +101,6 @@ struct WidgetView: View {
                 kpiRow
                 usageCard
                 modelsCard
-                if showsFleet {
-                    fleetCard
-                }
             }
             if store.stats != nil, let message = store.lastError {
                 errorBanner(message)
@@ -103,6 +116,9 @@ struct WidgetView: View {
             )
         )
         .preferredColorScheme(.dark)
+        .onReceive(store.$lastUpdated) { _ in
+            tracker.record(totalTokens: store.stats?.summary?.total_tokens)
+        }
     }
 
     // MARK: - Shared card chrome
@@ -359,63 +375,109 @@ struct WidgetView: View {
         .frame(width: 30, height: 30)
     }
 
-    // MARK: - 14-day usage sparkline
+    // MARK: - Real-time usage graph
 
     private var usageCard: some View {
-        card {
+        let samples = tracker.deltas
+        let peak = max(samples.max() ?? 0, 1)
+        let latest = tracker.latestDelta
+
+        return card {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline) {
-                    sectionTitle("14-DAY USAGE")
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(latest > 0 ? Self.liveGreen : Color.cyan.opacity(0.6))
+                            .frame(width: 5, height: 5)
+                            .shadow(color: latest > 0 ? Self.liveGreen.opacity(0.9) : .clear, radius: 3)
+                        sectionTitle("REAL-TIME USAGE")
+                    }
                     Spacer(minLength: 6)
-                    Text("\(fmtK(allTimeTokens)) all-time")
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    Text(latest > 0 ? "+\(fmtK(latest))/5s" : "\(fmtK(tracker.windowTotal)) / 2m")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundColor(Self.textSecondary)
+                        .foregroundColor(latest > 0 ? Self.liveGreen : Self.textSecondary)
                 }
-                if trend.isEmpty {
-                    Text("No usage data")
-                        .font(.system(size: 10, design: .rounded))
-                        .foregroundColor(Self.textTertiary)
-                        .frame(height: 40, alignment: .bottom)
-                } else {
-                    HStack(alignment: .bottom, spacing: 4) {
-                        ForEach(Array(trend.enumerated()), id: \.offset) { idx, value in
-                            usageBar(value, isToday: idx == trend.count - 1)
+
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let h = geo.size.height
+                    let step = samples.count > 1 ? w / CGFloat(samples.count - 1) : w
+                    let points: [CGPoint] = samples.enumerated().map { idx, val in
+                        let x = CGFloat(idx) * step
+                        let ratio = CGFloat(min(max(val / peak, 0), 1))
+                        let y = h - 3 - ratio * (h - 6)
+                        return CGPoint(x: x, y: y)
+                    }
+
+                    ZStack {
+                        // Subtle baseline & mid gridline
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: h * 0.5))
+                            p.addLine(to: CGPoint(x: w, y: h * 0.5))
+                            p.move(to: CGPoint(x: 0, y: h - 3))
+                            p.addLine(to: CGPoint(x: w, y: h - 3))
+                        }
+                        .stroke(Color.white.opacity(0.06), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                        // Area fill
+                        if let first = points.first, let last = points.last {
+                            Path { p in
+                                p.move(to: CGPoint(x: first.x, y: h))
+                                p.addLine(to: first)
+                                for pt in points.dropFirst() {
+                                    p.addLine(to: pt)
+                                }
+                                p.addLine(to: CGPoint(x: last.x, y: h))
+                                p.closeSubpath()
+                            }
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.cyan.opacity(0.32), Color.cyan.opacity(0.02)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                            // Line stroke
+                            Path { p in
+                                p.move(to: first)
+                                for pt in points.dropFirst() {
+                                    p.addLine(to: pt)
+                                }
+                            }
+                            .stroke(
+                                LinearGradient(
+                                    colors: [Color.cyan.opacity(0.6), Self.mint],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                ),
+                                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                            )
+
+                            // Live tip dot
+                            Circle()
+                                .fill(latest > 0 ? Self.liveGreen : Color.cyan)
+                                .frame(width: 6, height: 6)
+                                .shadow(color: (latest > 0 ? Self.liveGreen : Color.cyan).opacity(0.9), radius: 4)
+                                .position(last)
                         }
                     }
-                    .frame(height: 42)
-                    HStack {
-                        Text("14d")
-                        Spacer()
-                        Text("Today")
-                    }
-                    .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                    .foregroundColor(Self.textTertiary)
                 }
+                .frame(height: 46)
+
+                HStack {
+                    Text("2m ago")
+                    Spacer()
+                    Text("peak \(fmtK(samples.max() ?? 0))/5s")
+                    Spacer()
+                    Text("Now")
+                }
+                .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(Self.textTertiary)
             }
         }
-    }
-
-    private func usageBar(_ value: Double, isToday: Bool) -> some View {
-        let ratio = trendMax > 0 ? min(max(value / trendMax, 0), 1) : 0
-        return RoundedRectangle(cornerRadius: 3, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: isToday
-                        ? [Color.cyan, Color.blue]
-                        : [Color.cyan.opacity(0.45), Color.blue.opacity(0.22)],
-                    startPoint: .bottom,
-                    endPoint: .top
-                )
-            )
-            .frame(height: max(3, CGFloat(ratio) * 42))
-            .frame(maxWidth: .infinity)
-            .shadow(
-                color: isToday ? Color.cyan.opacity(0.45) : .clear,
-                radius: isToday ? 4 : 0,
-                x: 0,
-                y: isToday ? -1 : 0
-            )
     }
 
     // MARK: - Top models
@@ -474,56 +536,6 @@ struct WidgetView: View {
                 }
             }
             .frame(height: 5)
-        }
-    }
-
-    // MARK: - Live fleet
-
-    private var fleetCard: some View {
-        card {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    sectionTitle("LIVE FLEET")
-                    Spacer(minLength: 6)
-                    Text("\(agents) total")
-                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                        .foregroundColor(Self.textTertiary)
-                }
-                ForEach(Array(sessions.enumerated()), id: \.offset) { _, session in
-                    fleetRow(session)
-                }
-            }
-        }
-    }
-
-    private func fleetRow(_ session: SessionRow) -> some View {
-        let isActive = session.active == true
-        return HStack(spacing: 7) {
-            Circle()
-                .fill(isActive ? Self.liveGreen : Color.white.opacity(0.25))
-                .frame(width: 5.5, height: 5.5)
-                .shadow(
-                    color: isActive ? Self.liveGreen.opacity(0.85) : .clear,
-                    radius: isActive ? 4 : 0
-                )
-            Text(sessionLabel(session))
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundColor(Self.textPrimary)
-                .lineLimit(1)
-            Spacer(minLength: 6)
-            if let model = session.model, !model.isEmpty {
-                Text(model)
-                    .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                    .foregroundColor(Self.textSecondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-            }
-            Text(fmtK(session.total_tokens ?? 0))
-                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(Self.textSecondary)
         }
     }
 

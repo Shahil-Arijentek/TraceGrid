@@ -20,6 +20,49 @@ struct UsageDesktopWidgetMain {
     }
 }
 
+// MARK: - Draggable Window & Views
+
+private final class WidgetWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+
+    private var initialMouseDown: NSEvent?
+    private var didStartDrag = false
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            initialMouseDown = event
+            didStartDrag = false
+            super.sendEvent(event)
+        case .leftMouseDragged:
+            if !didStartDrag, let down = initialMouseDown {
+                let dx = event.locationInWindow.x - down.locationInWindow.x
+                let dy = event.locationInWindow.y - down.locationInWindow.y
+                if hypot(dx, dy) > 3 {
+                    didStartDrag = true
+                    performDrag(with: down)
+                    return
+                }
+            }
+            super.sendEvent(event)
+        case .leftMouseUp:
+            initialMouseDown = nil
+            didStartDrag = false
+            super.sendEvent(event)
+        default:
+            super.sendEvent(event)
+        }
+    }
+}
+
+private final class DraggableVisualEffectView: NSVisualEffectView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+private final class DraggableHostingView<Content: View>: NSHostingView<Content> {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
 // MARK: - Application Delegate
 
 @MainActor
@@ -94,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Window Construction
 
     private func makeWindow(hosting store: Store) -> (NSWindow, NSVisualEffectView, NSHostingView<WidgetView>) {
-        let hostingView = NSHostingView(rootView: WidgetView(store: store))
+        let hostingView = DraggableHostingView(rootView: WidgetView(store: store))
         hostingView.frame = NSRect(origin: .zero, size: NSSize(width: Layout.width, height: 1))
         hostingView.layoutSubtreeIfNeeded()
 
@@ -102,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let height = fitting.height.isFinite && fitting.height > 0 ? fitting.height : Layout.minHeight
         let contentSize = NSSize(width: Layout.width, height: height)
 
-        let effectView = NSVisualEffectView(frame: NSRect(origin: .zero, size: contentSize))
+        let effectView = DraggableVisualEffectView(frame: NSRect(origin: .zero, size: contentSize))
         effectView.material = .hudWindow
         effectView.blendingMode = .behindWindow
         effectView.state = .active
@@ -124,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hostingView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
         ])
 
-        let window = NSWindow(
+        let window = WidgetWindow(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.borderless],
             backing: .buffered,
