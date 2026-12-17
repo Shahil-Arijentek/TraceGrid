@@ -5,7 +5,6 @@ import AppKit
 
 struct PopoverView: View {
     @ObservedObject var store: Store
-    @StateObject private var poller = Poller()
 
     private let accent = Color.accentColor
 
@@ -26,7 +25,6 @@ struct PopoverView: View {
             footer
         }
         .frame(width: 360, height: 520)
-        .task { poller.start(store) }
     }
 
     // MARK: Header

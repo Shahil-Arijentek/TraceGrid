@@ -11,6 +11,18 @@ extension Store {
 @main
 struct UsageMenuBarApp: App {
     @StateObject private var store = Store()
+    @StateObject private var poller = Poller()
+
+    init() {
+        // Scene.task is unavailable for MenuBarExtra on this SDK, so start the
+        // poller here. @MainActor state on an App struct is safe to touch from
+        // init; the Task hops to the main actor before touching the poller.
+        let store = store
+        let poller = poller
+        Task { @MainActor in
+            poller.start(store)
+        }
+    }
 
     var body: some Scene {
         MenuBarExtra(store.title) {
@@ -22,9 +34,10 @@ struct UsageMenuBarApp: App {
 
 // MARK: - Polling
 
-/// Owns the 5 s repeat timer. Held by `@StateObject` in `PopoverView` so it
-/// lives as long as the menu bar item. The timer fires on the main run loop;
-/// `refresh()` is main-actor isolated, so the Task inherits the main actor.
+/// Owns the 5 s repeat timer. Held by `@StateObject` on the App so it lives as
+/// long as the menu bar item — independent of whether the popover is open.
+/// The timer fires on the main run loop; `refresh()` is main-actor isolated,
+/// so the Task inherits the main actor.
 @MainActor
 final class Poller: ObservableObject {
     private var timer: Timer?
