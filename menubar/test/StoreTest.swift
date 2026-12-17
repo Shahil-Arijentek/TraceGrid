@@ -58,17 +58,10 @@ func makeMockStore() -> Store {
     return Store(baseURL: URL(string: "http://127.0.0.1:8787")!, session: session)
 }
 
-// Async helper: run an async block on a background task and block the main
-// thread until it completes (URLSession callbacks need a live run loop on the
-// calling thread; blocking it here keeps top-level code synchronous).
-func runAsync(_ block: @escaping () async -> Void) {
-    let sem = DispatchSemaphore(value: 0)
-    Task.detached {
-        await block()
-        sem.signal()
-    }
-    sem.wait()
-}
+// Async helper removed: top-level main.swift supports `await` directly in
+// Swift 5.5+. Each test block uses `await` at the top level. The only reason
+// for a helper would be if the compiler rejects top-level await, but swiftc
+// with -target arm64-apple-macos13 handles it fine.
 
 // MARK: - Test 1: first successful refresh populates stats and orch
 
@@ -77,14 +70,12 @@ do {
     MockURLProtocol.responses["/api/stats"] = (200, Data(storeStatsJSON.utf8))
     MockURLProtocol.responses["/api/orchestration"] = (200, Data(storeOrchJSON.utf8))
     let store = makeMockStore()
-    runAsync {
-        await store.refresh()
-        check("first successful refresh: stats populated", store.stats != nil)
-        check("first successful refresh: orch populated", store.orch != nil)
-        check("first successful refresh: lastError nil", store.lastError == nil)
-        check("first successful refresh: lastUpdated set", store.lastUpdated != nil)
-        check("first successful refresh: inflight false", store.inflight == false)
-    }
+    await store.refresh()
+    check("first successful refresh: stats populated", store.stats != nil)
+    check("first successful refresh: orch populated", store.orch != nil)
+    check("first successful refresh: lastError nil", store.lastError == nil)
+    check("first successful refresh: lastUpdated set", store.lastUpdated != nil)
+    check("first successful refresh: inflight false", store.inflight == false)
 }
 
 // MARK: - Test 2: stats failure with no prior payload keeps stats nil and sets lastError
@@ -94,12 +85,10 @@ do {
     MockURLProtocol.responses["/api/stats"] = (500, Data())
     MockURLProtocol.responses["/api/orchestration"] = (200, Data(storeOrchJSON.utf8))
     let store = makeMockStore()
-    runAsync {
-        await store.refresh()
-        check("stats 500 with no prior: stats stays nil", store.stats == nil)
-        check("stats 500 with no prior: lastError set", store.lastError != nil)
-        check("stats 500 with no prior: isStale false", store.isStale == false)
-    }
+    await store.refresh()
+    check("stats 500 with no prior: stats stays nil", store.stats == nil)
+    check("stats 500 with no prior: lastError set", store.lastError != nil)
+    check("stats 500 with no prior: isStale false", store.isStale == false)
 }
 
 // MARK: - Test 3: stats failure after a good payload keeps old payload and marks stale
@@ -109,16 +98,12 @@ do {
     MockURLProtocol.responses["/api/stats"] = (200, Data(storeStatsJSON.utf8))
     MockURLProtocol.responses["/api/orchestration"] = (200, Data(storeOrchJSON.utf8))
     let store = makeMockStore()
-    runAsync {
-        await store.refresh()
-        // Now stats fails.
-        MockURLProtocol.responses["/api/stats"] = (500, Data())
-    }
-    runAsync {
-        await store.refresh()
-        check("stats 500 after good: old stats kept", store.stats != nil)
-        check("stats 500 after good: isStale true", store.isStale == true)
-    }
+    await store.refresh()
+    // Now stats fails.
+    MockURLProtocol.responses["/api/stats"] = (500, Data())
+    await store.refresh()
+    check("stats 500 after good: old stats kept", store.stats != nil)
+    check("stats 500 after good: isStale true", store.isStale == true)
 }
 
 // MARK: - Test 4: orchestration failure alone keeps stats live
@@ -128,12 +113,10 @@ do {
     MockURLProtocol.responses["/api/stats"] = (200, Data(storeStatsJSON.utf8))
     MockURLProtocol.responses["/api/orchestration"] = (500, Data())
     let store = makeMockStore()
-    runAsync {
-        await store.refresh()
-        check("orch 500: stats still populated", store.stats != nil)
-        check("orch 500: lastError has orchestration: prefix",
-              store.lastError?.hasPrefix("orchestration:") == true)
-    }
+    await store.refresh()
+    check("orch 500: stats still populated", store.stats != nil)
+    check("orch 500: lastError has orchestration: prefix",
+          store.lastError?.hasPrefix("orchestration:") == true)
 }
 
 // MARK: - Test 5: concurrent refresh calls are coalesced
@@ -143,13 +126,11 @@ do {
     MockURLProtocol.responses["/api/stats"] = (200, Data(storeStatsJSON.utf8))
     MockURLProtocol.responses["/api/orchestration"] = (200, Data(storeOrchJSON.utf8))
     let store = makeMockStore()
-    runAsync {
-        // Fire both without awaiting in between; the inflight guard must
-        // coalesce the second call so only one /api/stats request is made.
-        async let a = store.refresh()
-        async let b = store.refresh()
-        _ = await (a, b)
-        check("concurrent refreshes: exactly one /api/stats request",
-              MockURLProtocol.count(path: "/api/stats") == 1)
-    }
+    // Fire both without awaiting in between; the inflight guard must
+    // coalesce the second call so only one /api/stats request is made.
+    async let a = store.refresh()
+    async let b = store.refresh()
+    _ = await (a, b)
+    check("concurrent refreshes: exactly one /api/stats request",
+          MockURLProtocol.count(path: "/api/stats") == 1)
 }

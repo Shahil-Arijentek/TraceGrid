@@ -3,10 +3,24 @@ import Combine
 
 // MARK: - Poll store: fetches /api/stats and /api/orchestration, keeps last-good
 
+/// Outcome of one endpoint fetch. Sendable by construction (Data/Int?/String?
+/// only) so it can cross the main-actor boundary from the nonisolated fetch.
+private struct FetchOutcome: Sendable {
+    let data: Data?
+    let statusCode: Int?
+    let errorMessage: String?
+}
+
 /// Observable store polled by the menu-bar UI. `refresh()` fetches both
 /// endpoints concurrently, never throws, coalesces overlapping calls via
 /// `inflight`, and falls back to the last good payload on failure so the
 /// menu keeps showing data while the dashboard is down.
+///
+/// `@MainActor` makes the whole `refresh()` body — including the inflight
+/// check-then-set — run on the main actor with no suspension point between
+/// them, so the guard is atomic by construction, and every `@Published`
+/// mutation publishes `objectWillChange` on main for SwiftUI subscribers.
+@MainActor
 final class Store: ObservableObject {
     @Published private(set) var stats: StatsPayload?
     @Published private(set) var orch: OrchestrationPayload?
@@ -18,21 +32,21 @@ final class Store: ObservableObject {
     private let session: URLSession
 
     /// Env override lets the offline state be tested by pointing at a dead port.
-    static var defaultBaseURL: URL {
+    nonisolated static var defaultBaseURL: URL {
         ProcessInfo.processInfo.environment["USAGE_MENUBAR_BASE_URL"]
             .flatMap(URL.init(string:))
             ?? URL(string: "http://127.0.0.1:8787")!
     }
 
     /// Ephemeral session with 6 s timeouts for both request and resource.
-    static func makeSession() -> URLSession {
+    nonisolated static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 6
         config.timeoutIntervalForResource = 6
         return URLSession(configuration: config)
     }
 
-    init(baseURL: URL = Store.defaultBaseURL, session: URLSession = Store.makeSession()) {
+    nonisolated init(baseURL: URL = Store.defaultBaseURL, session: URLSession = Store.makeSession()) {
         self.baseURL = baseURL
         self.session = session
     }
@@ -51,36 +65,26 @@ final class Store: ObservableObject {
         let statsURL = baseURL.appendingPathComponent("api/stats")
         let orchURL = baseURL.appendingPathComponent("api/orchestration")
 
-        async let statsResult: Result<(Data, URLResponse), Error> = fetch(statsURL)
-        async let orchResult: Result<(Data, URLResponse), Error> = fetch(orchURL)
-        let (statsRaw, orchRaw) = await (statsResult, orchResult)
+        // The two fetches are nonisolated, so the network wait happens off the
+        // main actor; this function suspends here and resumes on main.
+        async let statsOutcome = fetch(statsURL)
+        async let orchOutcome = fetch(orchURL)
+        let (statsRaw, orchRaw) = await (statsOutcome, orchOutcome)
 
         // Stats decides staleness and the error state.
         var error: String?
-        switch statsRaw {
-        case .success(let (data, response)):
-            if let decoded = decode(StatsPayload.self, data: data, response: response) {
-                stats = decoded
-                lastUpdated = Date()
-            } else {
-                error = decodeError(response)
-            }
-        case .failure(let err):
-            error = err.localizedDescription
+        if let decoded = decodePayload(StatsPayload.self, from: statsRaw) {
+            stats = decoded
+            lastUpdated = Date()
+        } else {
+            error = outcomeError(statsRaw)
         }
 
         // Orchestration failure alone is prefixed so the UI can tell sources apart.
-        switch orchRaw {
-        case .success(let (data, response)):
-            if let decoded = decode(OrchestrationPayload.self, data: data, response: response) {
-                orch = decoded
-            } else {
-                error = error.map { $0 + "; " } ?? ""
-                error! += "orchestration: " + decodeError(response)
-            }
-        case .failure(let err):
-            error = error.map { $0 + "; " } ?? ""
-            error! += "orchestration: " + err.localizedDescription
+        if let decoded = decodePayload(OrchestrationPayload.self, from: orchRaw) {
+            orch = decoded
+        } else {
+            error = appendError(error, "orchestration: " + outcomeError(orchRaw))
         }
 
         lastError = error
@@ -88,32 +92,40 @@ final class Store: ObservableObject {
 
     // MARK: - Helpers
 
-    private func fetch(_ url: URL) async -> Result<(Data, URLResponse), Error> {
+    /// Runs the network request off the main actor (nonisolated); only touches
+    /// `session`, which is an immutable `let`.
+    nonisolated private func fetch(_ url: URL) async -> FetchOutcome {
         await withCheckedContinuation { continuation in
             session.dataTask(with: url) { data, response, error in
                 if let error {
-                    continuation.resume(returning: .failure(error))
-                } else if let data, let response {
-                    continuation.resume(returning: .success((data, response)))
+                    continuation.resume(returning: FetchOutcome(
+                        data: nil, statusCode: nil, errorMessage: error.localizedDescription))
+                } else if let data {
+                    let status = (response as? HTTPURLResponse)?.statusCode
+                    continuation.resume(returning: FetchOutcome(
+                        data: data, statusCode: status, errorMessage: nil))
                 } else {
-                    continuation.resume(returning: .failure(
-                        URLError(.unknown, userInfo: [NSLocalizedDescriptionKey: "empty response"])))
+                    continuation.resume(returning: FetchOutcome(
+                        data: nil, statusCode: nil, errorMessage: "empty response"))
                 }
             }.resume()
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, data: Data, response: URLResponse) -> T? {
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return nil
-        }
+    private func decodePayload<T: Decodable>(_ type: T.Type, from outcome: FetchOutcome) -> T? {
+        guard let data = outcome.data,
+              let status = outcome.statusCode,
+              (200..<300).contains(status) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    private func decodeError(_ response: URLResponse) -> String {
-        if let http = response as? HTTPURLResponse {
-            return "server error: HTTP \(http.statusCode)"
-        }
+    private func outcomeError(_ outcome: FetchOutcome) -> String {
+        if let msg = outcome.errorMessage { return msg }
+        if let status = outcome.statusCode { return "server error: HTTP \(status)" }
         return "server error: bad response"
+    }
+
+    private func appendError(_ existing: String?, _ msg: String) -> String {
+        (existing.map { $0 + "; " } ?? "") + msg
     }
 }
