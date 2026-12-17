@@ -2,7 +2,7 @@
 // Main dashboard component — composes Shell + all data panels.
 // Port of dashboard.py load() (2940-2955) and render() (3383-3390).
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { Shell } from './Shell';
 import { SummaryCards } from './SummaryCards';
 import { ModelsTable } from './ModelsTable';
@@ -22,6 +22,7 @@ import {
   TableCardSkeleton,
 } from './Skeletons';
 import { usePoll } from '../lib/hooks';
+import { consumeSessionParam } from '../lib/deep-link';
 import type { StatsPayload, AntigravityPayload, CalendarPayload, SessionRow, ModelRow } from '../lib/types';
 
 function exportCsv(sessions: SessionRow[]) {
@@ -72,6 +73,25 @@ export default function Dashboard() {
   const calRows = calPoll.data?.calendar || [];
   const isInitialStatsLoading = !minBootDone || (!stats && !statsPoll.error);
   const isInitialAgyLoading = !minBootDone || (!agyPoll.data && !agyPoll.error);
+
+  // Deep link: the menu bar app opens /?session=<id>; honour it once stats land,
+  // then strip the param (replaceState so no extra history entries are pushed).
+  const deepLinkConsumed = useRef(false);
+  useEffect(() => {
+    if (deepLinkConsumed.current || !stats) return;
+    deepLinkConsumed.current = true;
+    const id = consumeSessionParam(window.location.search);
+    if (id) {
+      setInspectorId(id);
+      setActiveNav('overview');
+    }
+    const p = new URLSearchParams(window.location.search);
+    if (p.has('session')) {
+      p.delete('session');
+      const qs = p.toString();
+      window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
+    }
+  }, [stats?.sessions]);
 
   // Global search filter (port of dashboard.py:3419-3437): case-insensitive substring
   // across session id/model/source and model display_name/model.
