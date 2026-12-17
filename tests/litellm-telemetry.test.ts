@@ -108,4 +108,83 @@ describe('litellm-telemetry', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('shows Antigravity orchestrator over an older solo live Hermes session', () => {
+    const nowTs = Date.now() / 1000;
+    const events = [
+      {
+        id: 'litellm-2',
+        role: 'coder',
+        model: 'qwen4-35b-a3b',
+        source: 'litellm-mcp',
+        task_preview: 'Build widget',
+        input_tokens: 100,
+        output_tokens: 200,
+        total_tokens: 300,
+        started_at_ts: nowTs - 60,
+        ended_at_ts: nowTs - 10,
+        duration_ms: 50000,
+        status: 'done' as const,
+        error: null,
+        parent_session_id: 'antigravity-2026-12-17',
+      },
+    ];
+    const soloLiveHermes: OrchestrationPayload = {
+      root: {
+        id: 'hermes-gui-1',
+        source: 'gui',
+        model: 'glm-5.4',
+        display_name: null,
+        input_tokens: 0,
+        output_tokens: 0,
+        total_tokens: 0,
+        estimated_cost_usd: 0,
+        started_at_iso: '2026-12-17 12:00',
+        ended_at_iso: null,
+        started_at_ts: nowTs - 3600,
+        duration_sec: 3600,
+        active: true,
+        parent_session_id: null,
+        title: null,
+        cwd: null,
+        git_branch: null,
+        message_count: 0,
+        tool_call_count: 0,
+        api_call_count: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        reasoning_tokens: 0,
+        cache_hit_pct: 0,
+        last_activity_at_iso: null,
+        last_activity_description: null,
+        rewind_count: 0,
+        compression_ineffective_count: 0,
+        end_reason: null,
+        tool_names: null,
+        health: 'ok',
+      },
+      children: [],
+      live: true,
+      live_root_count: 1,
+      dispatches: [],
+      generated_at: '2026-12-17 17:38:00',
+    };
+
+    const merged = mergeOrchestration(soloLiveHermes, events);
+    assert.equal(merged.root?.id, 'antigravity-2026-12-17');
+    assert.equal(merged.children.length, 1);
+
+    // When Hermes is actively orchestrating its own children and Antigravity is idle, keep Hermes.
+    const hermesWithChildren: OrchestrationPayload = {
+      ...soloLiveHermes,
+      children: [{ ...soloLiveHermes.root!, id: 'hermes-child-1', parent_session_id: 'hermes-gui-1' }],
+    };
+    assert.equal(mergeOrchestration(hermesWithChildren, events).root?.id, 'hermes-gui-1');
+
+    // When Antigravity has a currently running subagent, show Antigravity.
+    const runningEvents = [{ ...events[0], status: 'running' as const, ended_at_ts: null }];
+    const runningMerged = mergeOrchestration(hermesWithChildren, runningEvents);
+    assert.equal(runningMerged.root?.id, 'antigravity-2026-12-17');
+    assert.equal(runningMerged.live, true);
+  });
 });

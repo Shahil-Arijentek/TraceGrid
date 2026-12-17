@@ -319,15 +319,21 @@ export function mergeOrchestration(
   }
   if (!bestParentId) return base;
 
-  const baseRootTs = base.root?.started_at_ts ?? 0;
-  // Prefer a live Hermes root; otherwise show whichever orchestration root is newer.
-  if (base.live && base.root) return base;
-  if (base.root && baseRootTs > bestLastTs) return base;
-
   const groupEvents = [...(groups.get(bestParentId) || [])].sort(
     (a, b) => a.started_at_ts - b.started_at_ts,
   );
   const root = buildParentSession(bestParentId, groupEvents);
+
+  const baseRootTs = base.root?.started_at_ts ?? 0;
+  const baseHasChildren = (base.children?.length ?? 0) > 0;
+  // Prefer a live Hermes root only when it is actually orchestrating children
+  // (and Antigravity is not currently running) or when it is newer than LiteLLM events.
+  if (base.live && base.root && !root.active && (baseHasChildren || baseRootTs > bestLastTs)) {
+    return base;
+  }
+  if (!base.live && base.root && baseRootTs > bestLastTs) {
+    return base;
+  }
   const children = groupEvents.map(eventToSession);
   const dispatches: OrchestrationDispatch[] = [...groupEvents]
     .sort((a, b) => b.started_at_ts - a.started_at_ts)

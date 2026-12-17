@@ -1,4 +1,11 @@
-# Usage Widget — Shortcuts desktop widget (2-minute manual build)
+# Usage Widget — Shortcuts desktop widget (click-to-open launcher)
+
+> [!NOTE]
+> **macOS limitation:** Shortcuts desktop widgets on macOS only display the
+> shortcut's icon and name—they **cannot** render shell script output as a live
+> widget body. For a real live desktop widget on this Mac, use
+> [`desktop-widget/`](../desktop-widget/README.md) (`./desktop-widget/install.sh`),
+> or [`menubar/`](../menubar/README.md) for the menu bar app.
 
 Why manual: importing a `.shortcut` file silently fails on this Mac. Shortcuts
 logs `Extracting an old shortcut format file` and strips every action, so the
