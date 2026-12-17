@@ -59,19 +59,13 @@ struct WidgetView: View {
         let value: Double
     }
 
+    /// First 5 of `stats.models` in API order so the widget's top models
+    /// match the menu bar's list exactly for the same payload.
     private var modelBars: [ModelBar] {
-        let key = todayKey()
-        var byModel: [String: Double] = [:]
-        for row in store.stats?.trend ?? [] where row.date == key {
+        let rows = Array((store.stats?.models ?? []).prefix(5))
+        return rows.enumerated().map { idx, row in
             let name = (row.model?.isEmpty == false ? row.model! : "unknown")
-            byModel[name, default: 0] += row.total_tokens ?? 0
-        }
-        let sorted = byModel
-            .filter { $0.value > 0 }
-            .sorted { $0.value > $1.value }
-            .prefix(3)
-        return Array(sorted).enumerated().map { idx, entry in
-            ModelBar(id: idx, name: entry.key, value: entry.value)
+            return ModelBar(id: idx, name: name, value: row.total_tokens ?? 0)
         }
     }
 

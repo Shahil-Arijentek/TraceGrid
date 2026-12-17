@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var store: Store?
     private var window: NSWindow?
+    private var suppressPositionSave = false
     private var hostingView: NSHostingView<WidgetView>?
     private var container: NSVisualEffectView?
     private var refreshTimer: Timer?
@@ -234,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
+        guard !suppressPositionSave else { return }
         guard let window = window else { return }
         let origin = window.frame.origin
         let defaults = UserDefaults.standard
@@ -277,10 +279,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         defaults.removeObject(forKey: Keys.originX)
         defaults.removeObject(forKey: Keys.originY)
         guard let window = window else { return }
+        suppressPositionSave = true
+        defer { suppressPositionSave = false }
         window.setFrameOrigin(Self.defaultOrigin(for: window.frame.size))
     }
 
+    /// Quit must actually quit: bootout the LaunchAgent first (KeepAlive would
+    /// otherwise relaunch us ~10 s later), then terminate. A failed bootout
+    /// (agent not installed yet) is fine — we still terminate.
     @objc private func quitWidget() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["bootout", "gui/\(getuid())/com.shahil.usage-dashboard.desktop-widget"]
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            // launchctl missing or not runnable — terminate anyway.
+        }
         NSApp.terminate(nil)
     }
 
