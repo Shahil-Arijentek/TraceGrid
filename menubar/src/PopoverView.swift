@@ -54,7 +54,9 @@ struct PopoverView: View {
     private var subtitle: String {
         guard store.orch != nil else { return "waiting for dashboard" }
         let kids = store.orch?.children?.count ?? 0
-        return kids > 0 ? "\(kids) agent\(kids == 1 ? "" : "s")" : "direct run"
+        let agentPart = kids > 0 ? "\(kids) agent\(kids == 1 ? "" : "s")" : "direct run"
+        let rel = store.lastUpdatedText
+        return rel.isEmpty ? agentPart : "\(agentPart) · updated \(rel)"
     }
 
     // MARK: Fleet tree
@@ -257,6 +259,20 @@ struct PopoverView: View {
 }
 
 // MARK: - Session row
+
+/// Formats `Store.lastUpdated` (a `Date?`) into the `yyyy-MM-dd HH:mm:ss`
+/// string shape that `relTime` expects, so the header can show
+/// "updated 2m ago" without duplicating formatter logic.
+extension Store {
+    var lastUpdatedText: String {
+        guard let lastUpdated else { return "" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        return relTime(formatter.string(from: lastUpdated))
+    }
+}
 
 private func sectionLabel(_ text: String) -> some View {
     Text(text.uppercased())
