@@ -16,6 +16,7 @@ cat "$ROOT"/menubar/test/*.swift > "$STAGE/main.swift"
 
 swiftc -target arm64-apple-macos13 \
   "$ROOT/menubar/src/Models.swift" \
+  "$ROOT/menubar/src/Store.swift" \
   "$STAGE"/main.swift \
   -o "$BIN"
 
