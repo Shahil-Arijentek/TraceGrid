@@ -128,3 +128,36 @@ check("dispatchLabel: task_label trimmed", dispatchLabel(labelled) == "do the th
 let unlabelled = fixture(#"{"delegation_id":"abcdef1234567890","state":"running"}"#, as: OrchestrationDispatch.self)
 check("dispatchLabel: nil label → first 12 chars of delegation_id",
       dispatchLabel(unlabelled) == "abcdef123456")
+
+// trendSeries — zero-filled last-14-day local series ending today.
+var compsTrend = DateComponents()
+compsTrend.year = 2026
+compsTrend.month = 12
+compsTrend.day = 17
+compsTrend.hour = 15
+compsTrend.minute = 0
+compsTrend.second = 0
+let trendNow = Calendar.current.date(from: compsTrend)!
+
+let jsonPayload = try! JSONDecoder().decode(StatsPayload.self, from: Data(json.utf8))
+let jsonTrend = jsonPayload.trend ?? []
+let series = trendSeries(jsonTrend, now: trendNow)
+check("trendSeries zero-fills and orders last 14 local days: count == 14",
+      series.count == 14)
+check("trendSeries zero-fills and orders last 14 local days: last is today",
+      series.last?.key == "2026-12-17" && series.last?.value == 384667)
+check("trendSeries zero-fills and orders last 14 local days: [12] is yesterday",
+      series[12].key == "2026-12-16" && series[12].value == 100)
+check("trendSeries zero-fills and orders last 14 local days: [0] is oldest, zero",
+      series[0].key == "2026-12-04" && series[0].value == 0)
+
+let sameDayRows = [
+    fixture(#"{"date":"2026-12-17","total_tokens":100}"#, as: TrendRow.self),
+    fixture(#"{"date":"2026-12-17","total_tokens":50}"#, as: TrendRow.self),
+]
+let summedSeries = trendSeries(sameDayRows, now: trendNow)
+check("trendSeries sums same-day rows", summedSeries.last?.value == 150)
+
+let emptySeries = trendSeries([], now: trendNow)
+check("trendSeries handles empty input: 14 zero points",
+      emptySeries.count == 14 && emptySeries.allSatisfy { $0.value == 0 })

@@ -147,6 +147,31 @@ public func tokensToday(_ trend: [TrendRow], now: Date = Date()) -> Double {
         .reduce(0) { $0 + ($1.total_tokens ?? 0) }
 }
 
+// MARK: - Trend series (sparkline bucketing)
+
+/// One point in the trend sparkline: local `yyyy-MM-dd` key + token sum.
+public struct TrendPoint {
+    public let key: String
+    public let value: Double
+}
+
+/// Exactly `days` points ending today (local), oldest first, zero-filled.
+/// Multiple rows for the same local date are summed. Rows outside the window
+/// (or with no parseable date) are ignored.
+public func trendSeries(_ trend: [TrendRow], days: Int = 14, now: Date = Date()) -> [TrendPoint] {
+    var sums: [String: Double] = [:]
+    for row in trend {
+        guard let date = row.date else { continue }
+        sums[date, default: 0] += row.total_tokens ?? 0
+    }
+    let calendar = Calendar.current
+    return (0..<days).reversed().compactMap { offset -> TrendPoint? in
+        guard let day = calendar.date(byAdding: .day, value: -offset, to: now) else { return nil }
+        let key = todayKey(now: day)
+        return TrendPoint(key: key, value: sums[key] ?? 0)
+    }
+}
+
 // MARK: - Menu-bar title derivation
 
 /// Live means the orchestration payload reports live AND its root session is active.
