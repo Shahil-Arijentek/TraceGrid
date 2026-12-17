@@ -1,5 +1,6 @@
 // GET /api/day/[date] — port of dashboard.py L228-262.
 import { UsageDB } from '../../../../lib/usage-db.ts';
+import { mergeDay, readLiteLLMEvents } from '../../../../lib/litellm-telemetry.ts';
 import {
   dbErrorResponse, dbFileMissing, dbPathFromEnv, json, missingDbResponse, validDate,
 } from '../../../../lib/http.ts';
@@ -15,7 +16,7 @@ export async function GET(_req: Request, ctx: Ctx): Promise<Response> {
   if (dbFileMissing(dbPath)) return missingDbResponse(dbPath);
   try {
     const db = new UsageDB(dbPath);
-    const day = db.day(date);
+    const day = mergeDay(db.day(date), date, readLiteLLMEvents());
     const payload = { models: day.models, sessions: day.sessions, degraded: false };
     lastGood.day.set(date, payload);
     return json(200, payload);

@@ -78,36 +78,20 @@ export function TrendChart({
     const ranked = [...modelTotals.entries()].sort(
       (a, b) => (b[1] - a[1]) || ((orderIndex.get(a[0]) ?? 99) - (orderIndex.get(b[0]) ?? 99))
     );
-    const topNames = ranked.slice(0, 5).map(([n]) => n);
-    const otherNames = ranked.slice(5).map(([n]) => n);
+    const modelNames = ranked.map(([n]) => n);
 
-    const seriesMeta = topNames.map((name) => ({
+    const seriesMeta = modelNames.map((name) => ({
       key: name,
       label: name,
       color: colorFor(name, indexMap),
       total: modelTotals.get(name) || 0,
       hidden: hiddenModels.has(name),
     }));
-    const otherTotal = otherNames.reduce((sum, n) => sum + (modelTotals.get(n) || 0), 0);
-    if (otherNames.length) {
-      seriesMeta.push({
-        key: '__other__',
-        label: 'other',
-        color: '#94a3b8',
-        total: otherTotal,
-        hidden: hiddenModels.has('__other__'),
-      });
-    }
 
     const seriesData = seriesMeta.map((s) =>
       dates.map((d) => {
         const m = windowByDateModel.get(d);
         if (!m) return 0;
-        if (s.key === '__other__') {
-          let sum = 0;
-          for (const n of otherNames) sum += m.get(n) || 0;
-          return sum;
-        }
         return m.get(s.key) || 0;
       })
     );

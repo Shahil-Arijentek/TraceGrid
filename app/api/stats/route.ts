@@ -1,6 +1,9 @@
 // GET /api/stats — port of dashboard.py L185-206.
 import { UsageDB } from '../../../lib/usage-db.ts';
 import {
+  mergeModels, mergeSessions, mergeSummary, mergeTrend, readLiteLLMEvents,
+} from '../../../lib/litellm-telemetry.ts';
+import {
   TREND_DAYS, SESSIONS_LIMIT, dbErrorResponse, dbFileMissing,
   dbPathFromEnv, json, missingDbResponse, nowStamp,
 } from '../../../lib/http.ts';
@@ -11,11 +14,13 @@ export async function GET(_req?: Request): Promise<Response> {
   if (dbFileMissing(dbPath)) return missingDbResponse(dbPath);
   try {
     const db = new UsageDB(dbPath);
+    const events = readLiteLLMEvents();
+    const trendCutoff = Date.now() / 1000 - TREND_DAYS * 86400.0;
     const payload = {
-      summary: db.summary(),
-      models: db.perModel(),
-      trend: db.trend(TREND_DAYS),
-      sessions: db.recentSessions(SESSIONS_LIMIT),
+      summary: mergeSummary(db.summary(), events),
+      models: mergeModels(db.perModel(), events),
+      trend: mergeTrend(db.trend(TREND_DAYS), events, trendCutoff),
+      sessions: mergeSessions(db.recentSessions(SESSIONS_LIMIT), events, SESSIONS_LIMIT),
       generated_at: nowStamp(),
       degraded: false,
     };

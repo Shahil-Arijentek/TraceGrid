@@ -1,5 +1,6 @@
 // GET /api/orchestration — live-first orchestration view (root + children + dispatches).
 import { UsageDB } from '../../../lib/usage-db.ts';
+import { mergeOrchestration, readLiteLLMEvents } from '../../../lib/litellm-telemetry.ts';
 import {
   dbErrorResponse, dbFileMissing,
   dbPathFromEnv, json, missingDbResponse, nowStamp,
@@ -11,7 +12,7 @@ export async function GET(_req?: Request): Promise<Response> {
   if (dbFileMissing(dbPath)) return missingDbResponse(dbPath);
   try {
     const db = new UsageDB(dbPath);
-    const payload = db.orchestration();
+    const payload = mergeOrchestration(db.orchestration(), readLiteLLMEvents());
     lastGood.orchestration = payload as unknown as Record<string, unknown>;
     return json(200, payload);
   } catch (e) {

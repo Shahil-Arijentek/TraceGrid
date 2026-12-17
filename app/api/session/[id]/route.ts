@@ -1,5 +1,6 @@
 // GET /api/session/[id] — port of dashboard.py L274-292.
 import { UsageDB } from '../../../../lib/usage-db.ts';
+import { getLiteLLMSessionDetail } from '../../../../lib/litellm-telemetry.ts';
 import {
   dbFileMissing, dbPathFromEnv, json, missingDbResponse,
 } from '../../../../lib/http.ts';
@@ -14,7 +15,7 @@ export async function GET(_req: Request, ctx: Ctx): Promise<Response> {
   if (dbFileMissing(dbPath)) return missingDbResponse(dbPath);
   try {
     const db = new UsageDB(dbPath);
-    const detail = db.sessionDetail(id);
+    const detail = db.sessionDetail(id) ?? getLiteLLMSessionDetail(id);
     if (detail === null) return json(404, { error: `session not found: ${id}` });
     return json(200, detail);
   } catch (e) {
