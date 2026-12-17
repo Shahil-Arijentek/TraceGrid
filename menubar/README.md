@@ -45,10 +45,13 @@ launchctl print gui/$(id -u)/com.shahil.usage-dashboard.menubar | grep -E 'state
 
 ## How to quit
 
-Click the menu bar icon → **Quit** in the popover. Quit boots out the
-LaunchAgent first (`launchctl bootout gui/<uid>/com.shahil.usage-dashboard.menubar`)
-and then exits, so `KeepAlive` will **not** relaunch it. It will not come back
-at login either — run `./menubar/install.sh` again to reinstall.
+Click the menu bar icon → **Quit** in the popover. Quit first boots out the
+LaunchAgent (`launchctl bootout gui/<uid>/com.shahil.usage-dashboard.menubar`)
+so `KeepAlive` will **not** relaunch it during this login session, and then
+exits. Note: Quit does **not** delete the plist — it is still in
+`~/Library/LaunchAgents/`, so the app **will come back at your next login**.
+To stop that permanently, run `./menubar/uninstall.sh` (or
+`./menubar/install.sh` to reinstall/rebuild right away).
 
 ## Troubleshooting
 
@@ -56,6 +59,9 @@ at login either — run `./menubar/install.sh` again to reinstall.
   the dashboard agent (`docs/autostart.md`) or start `npm run dev` yourself.
 - **Menu bar item missing after a rebuild** → the running app is the old
   binary. Re-run `./menubar/install.sh` (it rebuilds, reloads the agent).
+- **Agent broken after `git clean -fdx` or moving the repo** → `build/` is
+  gitignored and the plist points into it, so a clean or move deletes the app
+  the agent launches. Re-run `./menubar/install.sh` to rebuild and re-point.
 - **Agent status/logs**:
 
   ```bash

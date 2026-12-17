@@ -56,15 +56,24 @@ cat > "$PLIST" <<EOF
     <string>$LOG_DIR/menubar.log</string>
 
     <key>ProcessType</key>
+    <!-- Interactive is deliberate: foreground-style scheduling for a GUI launcher. -->
     <string>Interactive</string>
 </dict>
 </plist>
 EOF
 
-# 3. (Re)load the agent. Ignore bootout failure when it was not loaded.
+# 3. (Re)load the agent.
+# bootout SIGTERMs the `open -W` job, but the app itself is reparented to
+# pid 1 in its own process group — it SURVIVES bootout. Without killing it,
+# the next `open -W` would attach to the already-running OLD instance
+# (open only exits when that one exits), so the rebuilt binary never loads.
 launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
+pkill -x UsageMenuBar 2>/dev/null || true     # bootout doesn't reach the reparented app
+sleep 1                                        # let the old instance exit before open -W
 launchctl bootstrap "gui/$UID_NUM" "$PLIST"
 
-# 4. Report state.
+# 4. Report state (sleep so `open` has spawned the app; otherwise we may
+#    transiently print `state = xpcproxy` while the job is still spawning).
+sleep 2
 launchctl print "gui/$UID_NUM/$LABEL" | grep -E 'state =|pid =' || true
 echo "installed $LABEL (plist: $PLIST)"

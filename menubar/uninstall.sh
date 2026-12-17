@@ -16,8 +16,13 @@ UID_NUM="$(id -u)"
 # Ignore failure if the agent was not loaded.
 launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
 
-# Belt and braces: Quit the app if it is somehow still running
-# (bootout kills the `open -W` job; the app should go with it).
+# Sanity check: if bootout failed for a reason other than "not loaded",
+# the agent is still registered and will relaunch the app every ~10 s.
+launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 \
+  && echo "warning: agent still loaded after bootout" >&2 || true
+
+# Belt and braces: quit the app if it is somehow still running
+# (bootout doesn't reach the app — it is reparented to pid 1).
 pkill -x UsageMenuBar 2>/dev/null || true
 
 rm -f "$PLIST"
