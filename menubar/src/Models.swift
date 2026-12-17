@@ -212,6 +212,23 @@ public func sessionLabel(_ s: SessionRow) -> String {
     return "\(source) \(prefix)"
 }
 
+// dashboardURL lives here (not in the SwiftUI app file) so it stays
+// unit-testable under test.sh, which compiles only Models.swift + Store.swift.
+/// Dashboard deep link: `http://127.0.0.1:8787/` with query item `session`
+/// only when `sessionID` is non-nil. Built with `URLComponents`, never
+/// string-concatenated, so the id is percent-encoded correctly.
+public func dashboardURL(sessionID: String?) -> URL {
+    var components = URLComponents()
+    components.scheme = "http"
+    components.host = "127.0.0.1"
+    components.port = 8787
+    components.path = "/"
+    if let sessionID {
+        components.queryItems = [URLQueryItem(name: "session", value: sessionID)]
+    }
+    return components.url ?? URL(string: "http://127.0.0.1:8787/")!
+}
+
 /// Dispatch chip label: trimmed task_label, else first 12 chars of delegation_id.
 public func dispatchLabel(_ d: OrchestrationDispatch) -> String {
     if let label = cleanLabel(d.task_label) { return label }

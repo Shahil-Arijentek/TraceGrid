@@ -161,3 +161,9 @@ check("trendSeries sums same-day rows", summedSeries.last?.value == 150)
 let emptySeries = trendSeries([], now: trendNow)
 check("trendSeries handles empty input: 14 zero points",
       emptySeries.count == 14 && emptySeries.allSatisfy { $0.value == 0 })
+
+// dashboardURL — the deep link used by the popover's session rows and footer.
+check("dashboardURL(sessionID: \"local-abc\") == \"http://127.0.0.1:8787/?session=local-abc\"",
+      dashboardURL(sessionID: "local-abc").absoluteString == "http://127.0.0.1:8787/?session=local-abc")
+check("dashboardURL(sessionID: nil) == \"http://127.0.0.1:8787/\"",
+      dashboardURL(sessionID: nil).absoluteString == "http://127.0.0.1:8787/")
